@@ -20,6 +20,8 @@ def diagnostics(*, now=None, integrity=False):
         'scanner': ('scanner/scans.sqlite3', {'scan_runs', 'scanner_status'}),
         'settings': ('settings/settings.sqlite3', {'revisions'}),
         'real_journal': ('real_trade_journal/real_trade_journal.sqlite3', {'real_trades'}),
+        'broad_market_context': ('broad_market_context/assessments.sqlite3', {'assessments'}),
+        'sector_context': ('sector_context/assessments.sqlite3', {'assessments'}),
     }
     runs = []
     for name, (relative, required) in definitions.items():
@@ -27,11 +29,14 @@ def diagnostics(*, now=None, integrity=False):
         record = dict(path=str(path), state='MISSING', interrupted_runs=0)
         result['databases'][name] = record
         try:
-            for kind in {'paper': ('monitor', 'update'), 'scanner': ('scheduler', 'scan'), 'settings': (), 'real_journal': ()}[name]:
+            for kind in {'paper': ('monitor', 'update'), 'scanner': ('scheduler', 'scan'), 'settings': (), 'real_journal': ()}.get(name, ()):
                 held = active(path, kind)
                 result['locks'][kind] = dict(path=str(lock_path(path, kind)), held=held,
                     file_exists=lock_path(path, kind).exists())
             if not path.exists():
+                if name in ('broad_market_context', 'sector_context'):
+                    record['state'] = 'NOT_CREATED'
+                    continue
                 result['warnings'].append(f'{name} database missing: verify data root or first startup.')
                 continue
             with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=1)) as db:

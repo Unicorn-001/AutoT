@@ -24,6 +24,10 @@ DATABASES = {
     'real_trade_journal/real_trade_journal.sqlite3': {'real_trades'},
     'settings/settings.sqlite3': {'revisions', 'profiles', 'changes'},
 }
+OPTIONAL_DATABASES = {
+    'broad_market_context/assessments.sqlite3': {'assessments'},
+    'sector_context/assessments.sqlite3': {'assessments'},
+}
 FILE_ROOTS = {'config', 'watchlists', 'manual_trading', 'processed'}
 EXCLUDED = ['cache/', 'yfinance_cache/', 'universe_cache/', 'scanner/worker.log',
             '*.lock', 'SQLite WAL/SHM/journal sidecars', 'prior backup sets', 'diagnostic reports']
@@ -60,7 +64,7 @@ def sqlite_metadata(path, relative):
             raise BackupError(f'Foreign key check failed: {relative}')
         schema = db.execute('SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name').fetchall()
         tables = {r[1] for r in schema if r[0] == 'table'}
-        if not DATABASES[relative] <= tables:
+        if not (DATABASES | OPTIONAL_DATABASES)[relative] <= tables:
             raise BackupError(f'Missing critical tables: {relative}')
         return dict(user_version=db.execute('PRAGMA user_version').fetchone()[0],
                     schema_version=db.execute('PRAGMA schema_version').fetchone()[0],
@@ -108,7 +112,8 @@ def create_backup(output=None):
     output = backup_directory(output)
     if output.is_relative_to(source) or source.is_relative_to(output):
         raise BackupError('Backup destination must be separate from the live data directory.')
-    for relative in DATABASES:
+    databases = {**DATABASES, **{r: t for r, t in OPTIONAL_DATABASES.items() if (source / r).exists() or (source / r).is_symlink()}}
+    for relative in databases:
         safe_file(source, relative)
     with repository_lock(output):
         with tempfile.TemporaryDirectory(prefix='.partial-', dir=output) as temporary:
@@ -117,12 +122,12 @@ def create_backup(output=None):
             files = []
             extras = supplemental(source)
             extra_hashes = {r: digest(safe_file(source, r)) for r in extras}
-            for relative in [*DATABASES, *extras]:
+            for relative in [*databases, *extras]:
                 original = safe_file(source, relative)
                 target = stage / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
-                entry = dict(path=relative, classification='critical', kind='sqlite' if relative in DATABASES else 'file')
-                if relative in DATABASES:
+                entry = dict(path=relative, classification='critical', kind='sqlite' if relative in databases else 'file')
+                if relative in databases:
                     deadline = time.monotonic() + 120
                     def progress(status, remaining, total):
                         if time.monotonic() > deadline:
@@ -152,7 +157,7 @@ def create_backup(output=None):
             manifest = dict(format=FORMAT, version=VERSION, started_at=started.isoformat(),
                             completed_at=utcnow().isoformat(), source_data_dir=str(source),
                             commit=commit, working_tree_dirty=dirty, files=files,
-                            required_databases=list(DATABASES), excluded=EXCLUDED,
+                            required_databases=list(DATABASES), optional_databases=[r for r in databases if r in OPTIONAL_DATABASES], excluded=EXCLUDED,
                             consistency='Per-database SQLite snapshot; no cross-database transaction',
                             verification='verified at creation')
             (stage / 'manifest.json').write_text(json.dumps(manifest, indent=2))
@@ -181,6 +186,9 @@ def read_manifest(path):
         raise BackupError('Invalid source directory')
     if set(manifest['required_databases']) != set(DATABASES):
         raise BackupError('Invalid required database inventory')
+    optional = manifest.get('optional_databases', [])
+    if not isinstance(optional, list) or any(not isinstance(r, str) for r in optional) or len(set(optional)) != len(optional) or not set(optional) <= set(OPTIONAL_DATABASES):
+        raise BackupError('Invalid optional database inventory')
     if not isinstance(manifest['files'], list):
         raise BackupError('Invalid file inventory')
     return manifest
@@ -191,13 +199,14 @@ def verify_backup(path):
     path = Path(path).absolute()
     try:
         manifest = read_manifest(path)
+        databases = set(DATABASES) | set(manifest.get('optional_databases', []))
         expected = {'manifest.json'}
         for entry in manifest['files']:
             relative = entry['path']
             rel = Path(relative)
             if rel.is_absolute() or '..' in rel.parts or rel.as_posix() != relative or relative in expected:
                 raise BackupError(f'Invalid or duplicate manifest path: {relative}')
-            is_db = relative in DATABASES
+            is_db = relative in databases
             if not is_db and (not rel.parts or rel.parts[0] not in FILE_ROOTS or rel.suffix.lower() not in {'.csv', '.json'}):
                 raise BackupError(f'Unrecognized critical file: {relative}')
             if entry['kind'] != ('sqlite' if is_db else 'file') or entry['classification'] != 'critical':
@@ -210,7 +219,7 @@ def verify_backup(path):
                 actual = json.loads(json.dumps(sqlite_metadata(file, relative)))
                 if any(entry[key] != value for key, value in actual.items()):
                     raise BackupError(f'Schema metadata mismatch: {relative}')
-        if not set(DATABASES) <= expected:
+        if not databases <= expected:
             raise BackupError('Missing critical database in manifest')
         all_paths = list(path.rglob('*'))
         if any(p.is_symlink() for p in all_paths):
@@ -313,6 +322,12 @@ def backup_health(*, now=None):
             age = (now - datetime.fromisoformat(latest['completed_at'])).total_seconds()
             result.update(last_successful_backup=latest['completed_at'], age_seconds=age,
                           verification=latest['verification'])
+            manifest = read_manifest(latest['path'])
+            protected = set(manifest['required_databases']) | set(manifest.get('optional_databases', []))
+            missing = [r for r in OPTIONAL_DATABASES if (data_dir() / r).exists() and r not in protected]
+            result['advisory_databases_not_in_latest_backup'] = missing
+            if missing:
+                result['warning'] = 'Latest backup omits existing advisory evidence: ' + ', '.join(missing)
             if age > 48 * 3600 or age < -30:
                 result['warning'] = 'Latest backup is stale (over 48 hours) or has a future timestamp.'
         else:

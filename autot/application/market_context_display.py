@@ -16,6 +16,8 @@ def render_market_context(saved, index, row):
         st.caption(f'Scanner run: {run_id} · Opportunity: {index} · Advisory only; no trades are placed.')
         from autot.application.broad_market_context_display import render_broad_market_context
         render_broad_market_context(run_id, index)
+        from autot.application.sector_context_display import render_sector_context
+        render_sector_context(run_id, index)
         key = f'market_context_{run_id}_{index}'
         source = st.selectbox('Quote provider', ['Yahoo', 'eToro'], key=key + '_provider')
         if st.button('Fetch latest price', key=key + '_fetch'):

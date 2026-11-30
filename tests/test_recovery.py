@@ -77,7 +77,9 @@ def test_dead_lock_file_reused_without_unlinking():
 def test_healthy_and_missing_diagnostics_are_read_only(capsys):
     from autot.runtime import data_dir
     report = diagnostics(integrity=True)
-    assert all(d['state'] == 'MISSING' for d in report['databases'].values())
+    optional = {'broad_market_context', 'sector_context'}
+    assert all(d['state'] == ('NOT_CREATED' if name in optional else 'MISSING')
+               for name, d in report['databases'].items())
     assert not data_dir().exists()
     Ledger()
     ScanStore()

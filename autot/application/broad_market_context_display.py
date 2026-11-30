@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 
 import streamlit as st
 
+from autot.broad_market_context.precision import display
+
 from autot.broad_market_context.store import BroadMarketStore, assess_opportunity
 from autot.broad_market_context.service import timestamp
 from autot.broad_market_context.sessions import freshness, saved_calendar
@@ -38,14 +40,16 @@ def render_broad_market_context(run_id, index):
         calendar = saved_calendar(a.get('calendar'))
         current_freshness = freshness(stamp, c.get('observation_kind'), now,
                                       a['configuration']['max_age_seconds'], calendar, symbol=symbol) if calendar else 'UNKNOWN'
-        rows.append(dict(component=symbol, state=c['state'], price=c['price'], prior_close=c['prior_close'],
-                         daily_change_percent=c['daily_change_percent'], availability=c['availability'],
+        rows.append(dict(component=symbol, state=c['state'], price=display(c, 'price'), prior_close=display(c, 'prior_close'),
+                         daily_change_percent=display(c, 'daily_change_percent'), availability=c['availability'],
                          freshness_at_assessment=c['freshness'], freshness_now=current_freshness,
                          timestamp=c['timestamp'], observation_age_seconds=age, source=c['source'],
                          observation_kind=c.get('observation_kind', 'legacy'),
                          price_source=c.get('price_source'), prior_close_source=c.get('prior_close_source'),
                          prior_close_session=c.get('prior_close_session')))
     st.dataframe(rows, hide_index=True)
+    st.caption('Exact decimal values are shown where available; fractions denote exact repeating ratios. '
+               'Legacy assessments retain their saved values and classifications.')
     st.caption('States above are saved observations, not a refreshed market view. '
                'VIX RISING means rising volatility; FALLING means falling volatility.')
     if a.get('calendar'):

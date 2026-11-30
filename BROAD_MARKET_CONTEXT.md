@@ -74,7 +74,7 @@ Live provider availability is not certified by the offline suite.
 
 ## Exact deterministic rules
 
-Rule version: `broad-market-v1-session-daily`. Earlier saved records retain their original version and meaning. All thresholds are positive, finite, validated
+Rule version: `broad-market-v1-session-daily-exact`. Earlier saved records retain their original version and meaning. All thresholds are positive, finite, validated
 fields in a frozen `Rules` object. Its full configuration is saved per assessment.
 They do not change scanner settings or existing market-context thresholds.
 
@@ -137,6 +137,59 @@ INVALID_CHANGE, STALE_DATA, FRESHNESS_UNKNOWN and PROVIDER_DATA_UNAVAILABLE;
 overall reasons include EQUITY_CONTEXT_INCOMPLETE, EQUITIES_BULLISH,
 EQUITIES_BEARISH, EQUITIES_NEUTRAL, COMPONENTS_CONFLICT and
 VOLATILITY_CONTEXT_UNAVAILABLE.
+
+
+## Exact arithmetic and evidence versioning
+
+New calculations parse provider prices with `Decimal(str(value))`, never
+`Decimal(float_value)`. This preserves the supplied decimal representation,
+including strings/Decimals with more digits than a binary float can retain.
+Yahoo extraction preserves these values through minute/daily selection. Missing,
+boolean, nonfinite, nonpositive and values outside the existing positive finite
+JSON-float input envelope remain unavailable.
+
+Percentage calculations use exact rational numbers (`Fraction`) constructed from
+those Decimals. The calculation `(price - prior) * 100 / prior`, sector-minus-SPY
+subtraction, and threshold comparisons therefore remain exact even when division
+has a repeating decimal expansion. Thresholds are likewise interpreted through
+`Decimal(str(threshold))`. There is no epsilon, quantization, rounding before
+comparison, or dependency on the process-wide Decimal precision. A finite Decimal
+division alone would not guarantee this for ratios arbitrarily near a threshold.
+
+Existing numeric JSON fields remain compatibility float projections, but they are
+**never inputs to classification or relative subtraction**. New components also
+store `price_text`, `prior_close_text`, `daily_change_percent_exact` (numerator and
+denominator strings), and `daily_change_percent_text`. Relative evidence stores
+`difference_percentage_points_exact`, `difference_percentage_points_text`, and
+exact sector/SPY change text. All fields are ordinary JSON values; no custom
+Decimal encoder is required. Derived values outside finite JSON-number range
+remain UNKNOWN with invalid-change reasons.
+
+The UI shows saved exact text: a terminating decimal in full, or an exact fraction
+for a repeating ratio (for example `100/3` percent). Numeric compatibility fields
+can lose digits and should not be used to reproduce classifications; use the
+exact ratio fields. This avoids displaying a rounded threshold next to a genuinely
+below-threshold classification. Legacy records fall back to their original saved
+numeric values and states.
+
+New rule versions are `broad-market-v1-session-daily-exact` and
+`sector-context-v1-exact`. Earlier versions keep their original meaning and any
+historical floating-point boundary errors. No migration, backfill, recalculation,
+UPDATE or DELETE runs. An explicit new assessment appends a new versioned record.
+Thresholds, session/freshness rules, regime/alignment rules and advisory semantics
+are unchanged; only numerical boundary correctness changes.
+
+Regression cases include 70 to 70.35 = exactly +0.5%; 70 to 69.65 = exactly -0.5%;
+sector 100 to 99.5 versus SPY 80 to 79.4 = exactly +0.25 pp; negative relative
+boundaries; immediately adjacent decimal inputs; BUY/SELL alignment; VIX ±5%;
+repeating ratios whose exact difference is a boundary; invalid inputs; provider
+extraction; JSON/store round-trips; and legacy UI/restart preservation.
+
+Limitations: a float already supplied by a provider has only its string
+representation available; this cannot recover precision lost upstream. Exact
+arithmetic does not certify provider accuracy, session calendars or classification
+provenance. The separate eToro execution-journal backup gap remains unchanged and
+requires a separate milestone.
 
 ## Persistence schema
 
@@ -260,3 +313,7 @@ Explicitly exclude pre-existing eToro work: `ETORO_INTEGRATION.md`,
 `tests/test_etoro.py`. Also exclude unrelated performance artifacts:
 `autot_perf.py`, `autot_perf.csv`, `autot_perf.report.txt`, `autot_scan_perf.csv`.
 Do not include runtime databases, caches or generated files.
+
+Precision-correction validation (2026-11-30): **254 focused tests passed**,
+including **59 new precision regressions**; full suite **1,639 passed**
+(29.06 seconds). `git diff --check` passed. All validation was offline.

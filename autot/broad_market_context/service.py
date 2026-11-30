@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pandas as pd
 
+from autot.broad_market_context import precision
 from autot.market_data.yfinance_download import YahooDownloadPool
 from autot.paper_trade.sessions import SessionCalendar
 from autot.broad_market_context.sessions import (
@@ -13,7 +14,7 @@ from autot.broad_market_context.sessions import (
 )
 
 SYMBOLS = ('SPY', 'QQQ', '^VIX')
-RULE_VERSION = 'broad-market-v1-session-daily'
+RULE_VERSION = 'broad-market-v1-session-daily-exact'
 
 
 @dataclass(frozen=True)
@@ -29,11 +30,7 @@ class Rules:
 
 
 def positive(value):
-    try:
-        number = float(value)
-        return number if not isinstance(value, bool) and math.isfinite(number) and number > 0 else None
-    except (ValueError, TypeError, OverflowError):
-        return None
+    return precision.positive_decimal(value)
 
 
 def timestamp(value):
@@ -58,6 +55,7 @@ def frame(result):
 
 
 class YahooBroadMarketProvider:
+    symbols = SYMBOLS
     source = 'Yahoo'
     metadata = dict(intraday_period='5d', intraday_interval='1m', daily_period='1mo', daily_interval='1d',
                     auto_adjust=True, regular_session_only=True,
@@ -72,11 +70,11 @@ class YahooBroadMarketProvider:
         with YahooDownloadPool() as pool:
             for interval, period in [('1m', '5d'), ('1d', '1mo')]:
                 try:
-                    downloads[interval] = pool.download(list(SYMBOLS), period, interval)
+                    downloads[interval] = pool.download(list(self.symbols), period, interval)
                 except Exception:
                     downloads[interval] = {}
         result = {}
-        for symbol in SYMBOLS:
+        for symbol in self.symbols:
             raw = dict(daily_closes={}, daily_source='Yahoo (1d adjusted Close)',
                        intraday_source='Yahoo (1m adjusted Close)')
             try:
@@ -150,8 +148,8 @@ def component(symbol, raw, source, rules, now, calendar=None):
         reasons.append('PRICE_UNAVAILABLE')
     if prior is None:
         reasons.append('PRIOR_CLOSE_UNAVAILABLE')
-    change = (price - prior) / prior * 100 if price is not None and prior is not None else None
-    if change is not None and not math.isfinite(change):
+    change = precision.percentage_change(price, prior)
+    if change is not None and precision.number(change) is None:
         change = None
         reasons.append('INVALID_CHANGE')
     if relevance not in ('LIVE', 'RECENT_SESSION'):
@@ -160,17 +158,21 @@ def component(symbol, raw, source, rules, now, calendar=None):
         reasons.append('PROVIDER_DATA_UNAVAILABLE')
     state = 'UNKNOWN'
     if change is not None and relevance in ('LIVE', 'RECENT_SESSION') and not raw.get('error'):
-        threshold = rules.volatility_change_percent if symbol == '^VIX' else rules.equity_change_percent
+        threshold = precision.threshold(rules.volatility_change_percent if symbol == '^VIX' else rules.equity_change_percent)
         state = ('RISING' if symbol == '^VIX' else 'BULLISH') if change >= threshold else (
             ('FALLING' if symbol == '^VIX' else 'BEARISH') if change <= -threshold else 'NEUTRAL')
-    return dict(symbol=symbol, source=source, price=price, prior_close=prior,
+    return dict(symbol=symbol, source=source, price=precision.number(price), prior_close=precision.number(prior),
+                price_text=str(price) if price is not None else None,
+                prior_close_text=str(prior) if prior is not None else None,
+                daily_change_percent_exact=precision.encode(change),
+                daily_change_percent_text=precision.text(change),
                 price_source=price_source, observation_kind=kind,
                 observation_session=observation_day.isoformat() if observation_day else None,
                 prior_close_source=raw.get('daily_source', source),
                 prior_close_session=prior_day.isoformat() if prior_day else None,
                 timestamp=stamp.isoformat() if stamp else None,
                 prior_close_timestamp=prior_stamp.isoformat() if prior is not None else None,
-                daily_change_percent=change, state=state, age_seconds=age, freshness=relevance,
+                daily_change_percent=precision.number(change), state=state, age_seconds=age, freshness=relevance,
                 observation_freshness='UNKNOWN' if age is None else 'WITHIN_TOLERANCE' if age <= rules.max_age_seconds else 'AGED',
                 availability='UNAVAILABLE' if price is None else 'PARTIAL' if state == 'UNKNOWN' else 'AVAILABLE',
                 reason_codes=reasons)
