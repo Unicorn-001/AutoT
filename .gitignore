@@ -12,3 +12,9 @@ data_storage/
 .venv/
 .pytest_cache/
 uploads/
+
+# Local benchmark artifacts (historical observations are preserved, not versioned).
+/benchmark-results/
+/autot_perf.csv
+/autot_scan_perf.csv
+/autot_perf.report.txt
