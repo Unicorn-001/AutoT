@@ -57,12 +57,15 @@ class Resolver:
         cached = self.cache.get(symbol)
         if cached and time.monotonic() - cached[0] < self.ttl:
             return dict(cached[1])
-        results = self.client.request('GET', '/api/v2/market-data/instruments/search',
-                                      params={'query': symbol, 'limit': 50}).get('results', [])
-        exact = [r for r in results if r.get('symbol', '').upper() == symbol]
+        results = self.client.request('GET', '/api/v1/market-data/search',
+            params={'internalSymbolFull': symbol,
+                    'fields': 'instrumentId,internalSymbolFull,instrumentType,exchangeID'}).get('items', [])
+        exact = [r for r in results if r.get('internalSymbolFull', '').upper() == symbol]
         if len(exact) != 1:
             raise BrokerError('Instrument missing or ambiguous; exact symbol required.')
-        item = {k: exact[0].get(k) for k in ('symbol', 'instrumentId', 'type', 'exchangeId')}
+        row = exact[0]
+        item = dict(symbol=row.get('internalSymbolFull'), instrumentId=row.get('instrumentId'),
+                    type=row.get('instrumentType'), exchangeId=row.get('exchangeID'))
         if type(item['instrumentId']) is not int or item['instrumentId'] <= 0:
             raise BrokerError('Invalid instrument ID.')
         self.cache[symbol] = (time.monotonic(), item)

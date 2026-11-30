@@ -116,7 +116,7 @@ Host: `https://public-api.etoro.com`. Standard REST base: `/api/v1/`; documented
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/v2/market-data/instruments/search` | exact symbol resolution from relevance-ranked results |
+| GET | `/api/v1/market-data/search` | exact `internalSymbolFull` filter, projected instrument metadata |
 | GET | `/api/v1/market-data/exchanges` | verify recognized US stock exchange |
 | GET | `/api/v1/market-data/instruments/rates` | current bid/ask/last/timestamp |
 | GET | `/api/v1/trading/info/demo/pnl` | demo credit, portfolio and positions |
@@ -126,7 +126,27 @@ Host: `https://public-api.etoro.com`. Standard REST base: `/api/v1/`; documented
 | POST | `/api/v1/trading/execution/demo/market-close-orders/positions/{positionId}` | manually confirmed full position close |
 | GET | `/api/v1/trading/info/demo/close-orders/{orderId}` | close status/fills |
 
-Contracts were checked against official eToro documentation on 2026-11-24: [rates](https://api-portal.etoro.com/api-reference/market-data/get-instrument-market-rates), [instrument search](https://api-portal.etoro.com/api-reference/market-data/search-instruments-by-free-text-query), [create demo order](https://api-portal.etoro.com/api-reference/trading--demo/create-an-order), [eligibility](https://api-portal.etoro.com/api-reference/trading--demo/check-instrument-trading-eligibility), [order lookup](https://api-portal.etoro.com/api-reference/trading--demo/get-order-information-and-position-details), [close position](https://api-portal.etoro.com/api-reference/trading--demo/close-demo-position-by-units), and [close lookup](https://api-portal.etoro.com/api-reference/trading--demo/get-close-order-information-and-closed-position-details).
+Contracts were checked against official eToro documentation on 2026-11-24: [rates](https://api-portal.etoro.com/api-reference/market-data/get-instrument-market-rates), [instrument search](https://api-portal.etoro.com/api-reference/market-data/search-for-instruments), [create demo order](https://api-portal.etoro.com/api-reference/trading--demo/create-an-order), [eligibility](https://api-portal.etoro.com/api-reference/trading--demo/check-instrument-trading-eligibility), [order lookup](https://api-portal.etoro.com/api-reference/trading--demo/get-order-information-and-position-details), [close position](https://api-portal.etoro.com/api-reference/trading--demo/close-demo-position-by-units), and [close lookup](https://api-portal.etoro.com/api-reference/trading--demo/get-close-order-information-and-closed-position-details).
+
+## Quote request diagnostics
+
+The quote button calls instrument search first, then rates only after a unique exact symbol is resolved. Search now uses `GET /api/v1/market-data/search?internalSymbolFull=AAPL`, plus `fields=instrumentId,internalSymbolFull,instrumentType,exchangeID` (required by the current reference). The v1 response uses `items` and `internalSymbolFull`; these are mapped to the existing internal instrument model. Previously it used the separate v2 free-text operation with `query=AAPL&limit=50`.
+
+Both calls use the fixed host above, `x-api-key` from `ETORO_API_KEY`, `x-user-key` from `ETORO_USER_KEY`, and a fresh UUID `x-request-id`. No credentials or request headers are displayed. Rates remains `GET /api/v1/market-data/instruments/rates?instrumentIds=<resolved ID>`, with the documented `rates`, `instrumentID`, `bid`, `ask`, `lastExecution`, and `date` fields.
+
+HTTP errors identify `instrument_search` or `market_rates` and status, plus bounded, redacted scalar error code/message fields when available. Nonprintable characters (including Unicode format characters) are removed and whitespace normalized before matching both configured credentials. Credential replacement happens before truncation; the joined detail is checked again and omitted if a credential remains or safe matching is unavailable. HTML/raw bodies and header dumps are omitted. Transport exception text is never displayed. A successful portfolio request alone does not establish access to other market-data operations.
+
+## Live verification status
+
+The operator has completed the following live Demo read checks:
+
+- Live authentication: **VERIFIED**.
+- Demo portfolio retrieval: **VERIFIED**.
+- Instrument resolution: **VERIFIED** (AAPL).
+- Bid/ask quote retrieval: **VERIFIED**, with BUY using ask; the previous HTTP 403 no longer occurs.
+- First linked Demo order execution: **PENDING**; to be tested separately with explicit manual confirmation.
+
+These are operator-reported results from prior live verification. The security correction and regression validation use synthetic credentials and offline transports only; they make no live API calls or orders.
 
 ## Troubleshooting and limitations
 
@@ -140,7 +160,7 @@ Contracts were checked against official eToro documentation on 2026-11-24: [rate
 - **External changes/automatic protective exits:** opening status lookup does not provide a complete closed-trade history. V1's automated gross P&L comparison covers closes submitted and reconciled through this workspace. Externally closed/modified positions and protective exits need direct eToro review; fuller trade-history reconciliation is backlog.
 - **Partial fills:** captured accurately but block additional exposure and V1 full-position closing until reviewed. No partial fill is silently promoted to full.
 - **Settings/risk:** both paper exposure and broker exposure must pass the existing per-intent settings/risk policy. Broker budgets use AutoT configured capital plus an independent broker-credit check; V1 does not synchronize account capital automatically.
-- **Validation:** automated tests are offline fakes only. No credentialed connectivity or demo order has been sent as part of implementation. Account-specific payload acceptance still requires the manual validation above.
+- **Validation:** automated tests are offline fakes only. Live read verification is recorded above; account-specific order payload acceptance and the first linked Demo execution remain pending manual validation.
 
 ## REST decision and V1.1 backlog
 
@@ -159,4 +179,4 @@ venv/bin/python -m pytest -q
 
 `tests/test_etoro.py` disables real requests by default and injects fake transports. Coverage includes headers, UUID uniqueness, redaction, retry/timeouts, symbol ambiguity, exact precision, side selection, demo enforcement, manual confirmation, intent-before-HTTP persistence, restart/idempotency, broker rejections, risk/context rejection, reconciliation, closing, shadow comparison and missing/configured credential UI states.
 
-Validation after the close-safety correction: **65 focused eToro tests passed**; **1,396 full-suite tests passed**. Closing regression coverage includes rejected entry context, independence from entry risk/scanner/quote checks, position-only close mapping, confirmation and demo enforcement, valid IDs, durable close intent, and uncertain-response restart without replay. These results are for offline mocked validation, not a credentialed broker certification. `git diff --check` is clean. No commit was created.
+Validation after the diagnostic-security correction: **104 focused eToro tests passed** (`tests/test_etoro.py`); **1,484 full-suite tests passed**. Security regression coverage includes both synthetic keys, direct and control-character echoes, Unicode nonprintable characters, truncation, overlapping keys, generic fallback, transport exceptions, UI errors, persisted rejection reasons, and useful non-sensitive diagnostics. Existing closing and order safety regressions remain in place. These results are for offline mocked validation, not a credentialed broker certification. `git diff --check` is clean. No commit was created.

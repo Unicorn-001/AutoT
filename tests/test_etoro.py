@@ -118,22 +118,131 @@ def test_real_or_foreign_route_blocked(path):
 
 @pytest.mark.parametrize('symbol', ['AAPL', 'NVDA', 'BE'])
 def test_resolution_cache_exact_and_metadata(symbol):
-    session = Queue(response({'results': [{'symbol': symbol, 'instrumentId': 12, 'type': 'Stocks', 'exchangeId': 1}]}))
+    session = Queue(response({'items': [{'internalSymbolFull': symbol, 'instrumentId': 12, 'instrumentType': 'Stocks', 'exchangeID': 1}]}))
     resolver = Resolver(client(session))
     assert resolver.resolve(symbol)['instrumentId'] == 12
     assert resolver.resolve(symbol.lower())['type'] == 'Stocks'
     assert len(session.calls) == 1
 
 
-@pytest.mark.parametrize('results', [[], [{'symbol': 'AAPL.X', 'instrumentId': 1}],
-    [{'symbol': 'AAPL', 'instrumentId': 1}, {'symbol': 'AAPL', 'instrumentId': 2}]])
+@pytest.mark.parametrize('results', [[], [{'internalSymbolFull': 'AAPL.X', 'instrumentId': 1}],
+    [{'internalSymbolFull': 'AAPL', 'instrumentId': 1}, {'internalSymbolFull': 'AAPL', 'instrumentId': 2}]])
 def test_missing_ambiguous_symbol(results):
     with pytest.raises(BrokerError, match='missing or ambiguous'):
-        Resolver(client(Queue(response({'results': results})))).resolve('AAPL')
+        Resolver(client(Queue(response({'items': results})))).resolve('AAPL')
 
 
 def quote_session(rate):
-    return Queue(response({'results': [{'symbol': 'AAPL', 'instrumentId': 12}]}), response({'rates': [rate]}))
+    return Queue(response({'items': [{'internalSymbolFull': 'AAPL', 'instrumentId': 12}]}), response({'rates': [rate]}))
+
+
+@pytest.mark.parametrize('failure', ['instrument_search', 'market_rates', None])
+def test_quote_flow_contract_and_failure_operation(failure):
+    search = response({'items': [{'internalSymbolFull': 'AAPL', 'instrumentId': 12,
+                                  'instrumentType': 'Stocks', 'exchangeID': 1}]})
+    rate = response({'rates': [{'instrumentID': 12, 'bid': 99, 'ask': 100,
+                               'lastExecution': 99.5, 'date': '2026-11-24T15:00:00Z'}]})
+    denied = response({'errorCode': 'Forbidden', 'errorMessage': 'Access denied'}, 403)
+    session = Queue(denied if failure == 'instrument_search' else search,
+                    denied if failure == 'market_rates' else rate)
+    provider = EtoroQuoteProvider(client(session))
+    if failure:
+        with pytest.raises(BrokerError) as caught:
+            provider.quote(' aapl ')
+        assert caught.value.operation == failure
+        assert caught.value.status == 403
+        assert str(caught.value) == f'eToro {failure}: HTTP 403. Forbidden; Access denied'
+    else:
+        quote = provider.quote(' aapl ')
+        assert (quote.symbol, quote.instrument_id, quote.price) == ('AAPL', 12, Decimal('100'))
+        assert quote.bid == 99 and quote.last == Decimal('99.5')
+        assert quote.quote_timestamp == datetime(2026, 11, 24, 15, tzinfo=timezone.utc)
+    assert len(session.calls) == (1 if failure == 'instrument_search' else 2)
+    args, kwargs = session.calls[0]
+    assert args == ('GET', 'https://public-api.etoro.com/api/v1/market-data/search')
+    assert kwargs['params'] == {'internalSymbolFull': 'AAPL',
+        'fields': 'instrumentId,internalSymbolFull,instrumentType,exchangeID'}
+    if len(session.calls) == 2:
+        args, kwargs = session.calls[1]
+        assert args == ('GET', 'https://public-api.etoro.com/api/v1/market-data/instruments/rates')
+        assert kwargs['params'] == {'instrumentIds': 12}
+    ids = []
+    for args, kwargs in session.calls:
+        assert args[0] == 'GET'
+        assert kwargs['headers']['x-api-key'] == 'fake-app-secret'
+        assert kwargs['headers']['x-user-key'] == 'fake-user-secret'
+        ids.append(UUID(kwargs['headers']['x-request-id']))
+    assert len(set(ids)) == len(ids)
+
+
+@pytest.mark.parametrize('body,expected', [
+    ({'error': {'code': 'Denied', 'message': 'fake-app-secret\nfake-user-secret'}},
+     'Denied; [REDACTED][REDACTED]'),
+    ({'errorCode': 123, 'errorMessage': 'No access', 'headers': {'x-api-key': 'secret'}},
+     '123; No access'),
+    ({'message': 'x-user-key: unknown-secret'}, ''),
+    ({'message': {'x-api-key': 'secret'}}, ''),
+    (['secret'], ''),
+])
+def test_safe_error_details(body, expected, caplog):
+    with pytest.raises(BrokerError) as caught:
+        client(Queue(response(body, 403))).request('GET', '/api/v1/market-data/search')
+    assert str(caught.value) == 'eToro instrument_search: HTTP 403.' + (' ' + expected if expected else '')
+    assert 'secret' not in str(caught.value) + caplog.text
+
+
+def test_html_error_body_is_not_displayed():
+    html = SimpleNamespace(status_code=403, headers={}, text='<html>fake-app-secret</html>')
+    with pytest.raises(BrokerError, match=r'^eToro market_rates: HTTP 403\.$'):
+        client(Queue(html)).request('GET', '/api/v1/market-data/instruments/rates')
+
+
+@pytest.mark.parametrize('secret', ['fake-app-secret', 'fake-user-secret'])
+@pytest.mark.parametrize('control', ['', '\x00', '\n', '\t', '\x1b', '\u200b', '\u202e', '\ufeff'])
+def test_error_echo_normalized_before_redaction(secret, control, caplog):
+    import traceback
+    echo = control.join(secret)
+    session = Queue(response({'code': 'Denied', 'message': 'Access denied: ' + echo}, 403))
+    with pytest.raises(BrokerError) as caught:
+        client(session).request('GET', '/api/v1/market-data/search')
+    assert str(caught.value) == 'eToro instrument_search: HTTP 403. Denied; Access denied: [REDACTED]'
+    rendered = ''.join(traceback.format_exception(caught.value)) + caplog.text
+    assert secret not in rendered and echo not in rendered
+    assert caught.value.operation == 'instrument_search' and caught.value.status == 403
+
+
+def test_error_redaction_before_truncation_and_overlapping_keys():
+    c = Client(Config('synthetic-key', 'synthetic-key-longer'))
+    detail = c.error_detail(response({'message': 'a' * 235 + 'synthetic-key-longer'}))
+    assert detail == 'a' * 235 + '[REDA'
+    assert c.error_detail(response({'message': 'synthetic-key-longer synthetic-key'})) == '[REDACTED] [REDACTED]'
+
+
+@pytest.mark.parametrize('api_key,user_key,body', [
+    ('[REDACTED]', 'fake-user-secret', {'message': 'fake-user-secret'}),
+    ('left; right', 'fake-user-secret', {'code': 'left', 'message': 'right'}),
+    ('\u200b', 'fake-user-secret', {'message': 'Access denied'}),
+])
+def test_unsafe_error_detail_falls_back_to_operation_and_status(api_key, user_key, body):
+    c = Client(Config(api_key, user_key), session=Queue(response(body, 403)))
+    with pytest.raises(BrokerError) as caught:
+        c.request('GET', '/api/v1/market-data/search')
+    assert str(caught.value) == 'eToro instrument_search: HTTP 403.'
+
+
+def test_obfuscated_header_dump_is_omitted():
+    c = client(Queue())
+    assert c.error_detail(response({'message': 'x-\u200buser-key: unknown-value'})) == ''
+
+
+def test_transport_exception_does_not_expose_credentials():
+    import traceback
+    session = Queue(requests.ConnectionError('fake-app-secret fake-user-secret'))
+    with pytest.raises(BrokerError) as caught:
+        client(session).request('GET', '/api/v1/market-data/search')
+    rendered = ''.join(traceback.format_exception(caught.value))
+    assert 'fake-app-secret' not in rendered and 'fake-user-secret' not in rendered
+    assert str(caught.value) == 'eToro instrument_search: timeout or connection failure.'
 
 
 def test_quote_precision_bid_ask_spread_source():
@@ -171,9 +280,9 @@ class FakeAPI:
 
     def request(self, method, url, **kwargs):
         self.calls.append((method, url, kwargs))
-        if url.endswith('/instruments/search'):
-            return response({'results': [{'symbol': kwargs['params']['query'], 'instrumentId': 12,
-                                          'type': self.kind, 'exchangeId': 1}]})
+        if url.endswith('/market-data/search'):
+            return response({'items': [{'internalSymbolFull': kwargs['params']['internalSymbolFull'], 'instrumentId': 12,
+                                          'instrumentType': self.kind, 'exchangeID': 1}]})
         if url.endswith('/exchanges'):
             return response({'exchangeInfo': [{'exchangeID': 1, 'exchangeDescription': self.exchange}]})
         if url.endswith('/eligibility'):
@@ -340,18 +449,22 @@ def test_direct_adapter_rejects_short_limit_leverage_and_extra_fields():
     assert not session.calls
 
 
-def test_http_rejection_captured_after_durable_intent(setup_demo):
+@pytest.mark.parametrize('control', ['', '\x00', '\u200b'])
+def test_http_rejection_captured_after_durable_intent(setup_demo, control):
     trade, api, service = setup_demo
     original = api.request
     def reject(method, url, **kwargs):
         if url.endswith('/orders'):
             assert service.store.all()[0]['broker_status'] == 'INTENDED'
-            return response({'errorMessage': 'fake-user-secret'}, 400)
+            return response({'errorMessage': control.join('fake-app-secret') + ' ' + control.join('fake-user-secret')}, 400)
         return original(method, url, **kwargs)
     api.request = reject
     result = service.submit(trade['trade_id'], confirmed=True)
     assert result['broker_status'] == 'REJECTED'
-    assert result['rejection_reason'] == 'eToro HTTP 400.'
+    assert result['rejection_reason'] == 'eToro api_request: HTTP 400. [REDACTED] [REDACTED]'
+    assert service.store.all()[0]['rejection_reason'] == result['rejection_reason']
+    stored = service.store.path.read_bytes()
+    assert b'fake-app-secret' not in stored and b'fake-user-secret' not in stored
 
 
 def test_all_paper_tables_unchanged_and_scanner_provenance(setup_demo):
@@ -414,6 +527,25 @@ def test_ui_connection_and_quote_with_fake_credentials(monkeypatch):
     assert not app.exception and 'Authenticated' in app.success[0].value
     next(b for b in app.button if b.label == 'Resolve instrument / fetch eToro quote').click().run()
     assert not app.exception and not app.error
+
+
+@pytest.mark.parametrize('operation', ['instrument_search', 'market_rates'])
+@pytest.mark.parametrize('control', ['', '\x00', '\u200b'])
+def test_ui_quote_error_identifies_failed_operation(monkeypatch, operation, control):
+    monkeypatch.setenv('ETORO_API_KEY', 'fake-app-secret')
+    monkeypatch.setenv('ETORO_USER_KEY', 'fake-user-secret')
+    denied = response({'errorCode': 'Forbidden',
+                       'errorMessage': control.join('fake-app-secret') + ' ' + control.join('fake-user-secret')}, 403)
+    search = response({'items': [{'internalSymbolFull': 'AAPL', 'instrumentId': 12}]})
+    session = Queue(denied) if operation == 'instrument_search' else Queue(search, denied)
+    service = DemoService(client(session))
+    monkeypatch.setattr('autot.application.broker_display.DemoService', lambda: service)
+    app = AppTest.from_function(app_body).run()
+    next(b for b in app.button if b.label == 'Resolve instrument / fetch eToro quote').click().run()
+    assert not app.exception
+    assert app.error[0].value == f'eToro {operation}: HTTP 403. Forbidden; [REDACTED] [REDACTED]'
+    assert all(args[0] == 'GET' for args, _ in session.calls)
+    assert len(session.calls) == (1 if operation == 'instrument_search' else 2)
 
 
 def test_raw_json_float_precision_and_redaction():
