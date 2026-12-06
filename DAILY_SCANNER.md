@@ -1,5 +1,9 @@
 # Automatic Daily Scanner V1
 
+> Calendar V2 supersedes the weekday-calendar limitations described below. See
+> [EXCHANGE_CALENDAR.md](EXCHANGE_CALENDAR.md) for supported markets, diagnostics
+> and the authorization-required existing-trade recovery procedure.
+
 The daily scanner produces research only. It never confirms paper trades, reserves
 capital, or submits orders. Human confirmation and all existing paper risk checks
 remain required. Strategy calculations, weights, sizing, NEXT_SESSION_OPEN and

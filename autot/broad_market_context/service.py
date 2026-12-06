@@ -111,6 +111,9 @@ def component(symbol, raw, source, rules, now, calendar=None):
     reasons = [raw[k] for k in ('intraday_error', 'daily_error') if raw.get(k)]
     daily = raw.get('daily_closes', {})
     try:
+        if symbol == '^VIX' and not getattr(calendar, 'supports_vix', False):
+            reasons.append('VIX_CALENDAR_UNAVAILABLE')
+            raise ValueError('VIX calendar unverified')
         active, completed = session_context(now, calendar)
         # A completed daily close is preferred outside regular hours. Never use
         # an in-progress daily bar; never silently skip a missing expected reference.

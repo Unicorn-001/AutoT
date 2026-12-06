@@ -1,5 +1,9 @@
 # Automatic Paper Monitoring / Scheduler V1
 
+> Calendar V2 supersedes the weekday-calendar limitations described below. See
+> [EXCHANGE_CALENDAR.md](EXCHANGE_CALENDAR.md) for supported markets, diagnostics
+> and the authorization-required existing-trade recovery procedure.
+
 The monitor runs the same bounded `PaperTradingService.update_positions()` pass
 as **Update Paper Positions**. It checks only already confirmed `PENDING_ENTRY`
 and `OPEN` paper trades, including both FORWARD_TEST and RESEARCH trades. It never

@@ -125,3 +125,7 @@ websocket-client==1.9.0
 websockets==16.0
 widgetsnbextension==4.0.15
 yfinance==1.4.1
+exchange_calendars==4.13.4
+korean_lunar_calendar==0.4.0
+pyluach==2.3.0
+toolz==1.2.0

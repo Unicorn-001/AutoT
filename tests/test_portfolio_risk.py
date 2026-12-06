@@ -1,3 +1,4 @@
+from tests.calendar_fixtures import SyntheticCalendar
 """Admission policy at real transaction boundaries; offline isolated ledgers only."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
@@ -145,6 +146,7 @@ def test_portfolio_risk_boundary_and_shared_modes(environment):
 ])
 def test_currency_and_quote_units_are_independent(environment, market, currency, symbol, unit, value):
     store, service, _, _ = environment
+    service.calendar = SyntheticCalendar()
     for i in range(5):
         create(service, store.load(), key=str(i), symbol=f'AAA{i}')
     result = preview(service, store.load(), opportunity(symbol=symbol), market=market, quote_currency=unit)
@@ -224,6 +226,7 @@ def test_subcent_stop_risk_preserves_existing_calculator_precision(environment):
 ])
 def test_local_midnight_and_dst_reset_daily_count(environment, first, second, third, market, currency, symbol):
     store, service, _, now = environment
+    service.calendar = SyntheticCalendar()
     state=store.save(changed(risk={'enforce_daily_trade_limit':True,'maximum_new_trades_per_day':1}), expected_version=0)
     now[0]=utc(first)
     kwargs=dict(market=market, quote_currency=currency, signal_time=utc(first)-timedelta(hours=1))

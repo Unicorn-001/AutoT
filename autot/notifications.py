@@ -97,7 +97,8 @@ def project(ledger):
         for run in runs:
             evidence = {r[0] for r in db.execute('SELECT event_type FROM paper_trade_events WHERE update_run_id=?',
                                                 (run['run_id'],))}
-            payload = {'provider': run['provider'], 'error_category': 'UPDATE_UNVERIFIED'}
+            summary = json.loads(run['summary_json'])
+            payload = {'provider': run['provider'], 'error_category': summary.get('error_category') or 'UPDATE_UNVERIFIED'}
             if 'DATA_UNAVAILABLE' in evidence:
                 health(db, 'provider:' + run['provider'], True, run['run_id'], 'PROVIDER', payload, run['completed_at'])
             elif evidence & {'POSITION_CHECKED', 'ENTRY_BAR_PROCESSED'}:

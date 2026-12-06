@@ -55,8 +55,8 @@ def render_broad_market_context(run_id, index):
     if a.get('calendar'):
         st.caption('Prior close is the completed daily close preceding the observation’s session. '
                    'RECENT_SESSION can participate outside regular hours until the next expected session opens.')
-        st.caption('Session relevance uses the recorded calendar. Default SessionCalendar is a weekday '
-                   'fallback with overrides, without an authoritative holiday feed. Missing expected sessions are not skipped.')
+        st.caption('Session relevance uses the recorded calendar source and version. '
+                   'Legacy calendar evidence is preserved; unsupported sessions remain unverified.')
     else:
         st.caption('Legacy assessment: prior reference/freshness retain their original saved meaning. '
                    'No session calendar was recorded; current session relevance is UNKNOWN.')

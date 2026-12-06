@@ -260,7 +260,10 @@ class Ledger:
             current = db.execute('SELECT * FROM trades WHERE trade_id=?', (trade['trade_id'],)).fetchone()
             if current is None or current['revision'] != trade['revision']:
                 raise ConcurrentUpdate('Trade changed during monitoring; retry the update.')
+            persisted_trade = self.decode(current)
             def fill_recheck(price, fill_time):
+                from autot.paper_trade.recovery import require_historical_account_state
+                require_historical_account_state(persisted_trade)
                 from autot.paper_trade.fill_risk import recheck
                 return recheck(trade, price,
                                [self.decode(r) for r in db.execute('SELECT * FROM trades')],
@@ -285,6 +288,15 @@ class Ledger:
                         state[field] = str(calculate_pnl(D(state['fill_price']), D(price), quantity,
                                                         trade['side'])) if price is not None else '0'
                     events = ()  # Rebuild required transitions with approved P&L.
+            state = dict(state)
+            from autot.paper_trade.recovery import require_historical_account_state
+            if state.get('calendar_recovery') != persisted_trade.get('calendar_recovery'):
+                raise ValueError('Recovery records can only be created by explicit atomic authorization.')
+            if persisted_trade.get('calendar_recovery') and any(
+                    state.get(key) != persisted_trade.get(key) for key in
+                    ('status', 'fill_price', 'filled_at', 'last_checked_at', 'exit_price', 'closed_at',
+                     'realized_pnl', 'unrealized_pnl', 'fill_time_risk_check')):
+                require_historical_account_state(persisted_trade)
             changed = db.execute("UPDATE trades SET state=?, revision=revision+1 WHERE trade_id=? AND revision=?",
                                  (json.dumps(state, allow_nan=False), trade["trade_id"], trade["revision"]))
             if changed.rowcount != 1:
@@ -320,6 +332,48 @@ class Ledger:
                              revision_after=trade['revision'] + 1, run_id=run_id)
         return self.get(trade["trade_id"])
 
+
+    def authorize_calendar_recovery(self, trade_id, plan, *, authorized_by, calendar):
+        """Explicit operator action only; never called by a monitor or constructor.
+
+        Persists a separate state record under the normal revision transaction;
+        signal, confirmation, eligibility and assessments remain immutable.
+        """
+        from autot.paper_trade.recovery import proposal, canonical, authorized_proposal
+        if not isinstance(authorized_by, str) or not authorized_by.strip():
+            raise ValueError('Explicit user authorization is required.')
+        # Detach mutable caller input before acquiring the write transaction.
+        plan = json.loads(canonical(plan))
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT * FROM trades WHERE trade_id=?', (trade_id,)).fetchone()
+            if row is None:
+                raise ValueError('Paper trade not found.')
+            trade = self.decode(row)
+            existing = trade.get('calendar_recovery')
+            if existing:
+                # Compare the entire reviewed proposal, not merely a supplied hash.
+                if canonical(authorized_proposal(existing)) == canonical(plan):
+                    return trade
+                raise ValueError('A different recovery proposal is already authorized.')
+            expected = proposal(trade, calendar)
+            if expected is None or canonical(expected) != canonical(plan):
+                raise ValueError('Recovery proposal is stale or does not match this trade.')
+            recorded_at = audit.timestamp()
+            record = dict(plan, authorized_by=authorized_by.strip(), authorized_at=recorded_at,
+                          authorization_revision=trade['revision'] + 1)
+            state = json.loads(row['state'])
+            state.update(calendar_recovery=record, review_required=True,
+                         review_reason='HISTORICAL_ACCOUNT_STATE_UNVERIFIED: Calendar correction authorized; execution remains blocked.')
+            changed = db.execute('UPDATE trades SET state=?, revision=revision+1 WHERE trade_id=? AND revision=?',
+                                 (json.dumps(state, allow_nan=False), trade_id, trade['revision']))
+            if changed.rowcount != 1:
+                raise ConcurrentUpdate('Trade changed during recovery authorization.')
+            audit.append(db, trade, audit.event('REVIEW_REQUIRED', state, when=recorded_at,
+                         before=trade['status'], reason=state['review_reason'], identity='recovery:' + plan['proposal_id']),
+                         revision_before=trade['revision'], revision_after=trade['revision'] + 1,
+                         recorded_at=recorded_at)
+            return self.decode(db.execute('SELECT * FROM trades WHERE trade_id=?', (trade_id,)).fetchone())
 
     def events(self, trade_id):
         with self.connection() as db:

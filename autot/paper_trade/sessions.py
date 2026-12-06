@@ -1,10 +1,10 @@
-"""Replaceable regular-session calendar; weekday fallback is NOT a holiday calendar.
+"""Versioned offline exchange sessions shared by execution and advisory consumers."""
 
-Absent holiday/early-close overrides, a missing expected bar stops execution for
-review. Never infer that an absent session was a holiday and skip its prices.
-"""
+from datetime import date, datetime, time, timedelta, timezone
+from functools import lru_cache
+import re
 
-from datetime import datetime, time, timedelta, timezone
+import exchange_calendars as xcals
 from zoneinfo import ZoneInfo
 
 
@@ -24,22 +24,74 @@ def utc(value):
     return value.astimezone(timezone.utc)
 
 
+class CalendarUnavailable(ValueError):
+    code = "CALENDAR_UNAVAILABLE"
+
+
+CALENDAR_VERSION = "4.13.4"
+COVERAGE = (date(2000, 1, 1), date(2028, 12, 31))
+EXCHANGES = {"US": "XNYS", "UK": "XLON"}
+
+
+@lru_cache(maxsize=2)
+def _exchange(name):
+    if xcals.__version__ != CALENDAR_VERSION:
+        raise CalendarUnavailable("Installed calendar version differs from the reviewed pin.")
+    return xcals.get_calendar(name, start=COVERAGE[0].isoformat(), end=COVERAGE[1].isoformat())
+
+
 class SessionCalendar:
-    """Inject overrides {(market, date): None | (local_open, local_close)}.
+    """Offline regular equity sessions; explicit overrides remain injectable.
 
-    None closes a holiday; a time pair supports special sessions/early closes.
-    A production scheduler should supply an authoritative calendar adapter.
+    IN/NSE is deliberately unavailable until its schedule is verified. XNYS
+    represents the shared NYSE/Nasdaq regular equity session, not derivatives.
     """
-
     def __init__(self, overrides=None):
-        self.overrides = overrides or {}
+        self.overrides = dict(overrides or {})
+
+    def metadata(self):
+        return dict(model=type(self).__name__, source="exchange_calendars", version=CALENDAR_VERSION,
+                    coverage=[d.isoformat() for d in COVERAGE], exchanges=EXCHANGES.copy(),
+                    weekday_fallback=False,
+                    overrides=[dict(market=m, date=d.isoformat(),
+                                    hours=[t.isoformat() for t in h] if h else None)
+                               for (m, d), h in sorted(self.overrides.items())])
+
+    def validate_instrument(self, market, symbol, instrument_type="EQUITY"):
+        if symbol.endswith(("-USD", "-GBP", "-EUR")):
+            raise CalendarUnavailable("Currency pairs have no verified equity calendar.")
+        if re.fullmatch(r"[A-Z]{1,6}[0-9]{6}[CP][0-9]{8}", symbol):
+            raise CalendarUnavailable("Options require a separately verified calendar.")
+        if instrument_type not in ("EQUITY", "ETF") or not re.fullmatch(r"[A-Z][A-Z0-9.-]*", symbol):
+            raise CalendarUnavailable("Instrument has no verified regular equity calendar.")
+        if market not in EXCHANGES or (market == "UK") != symbol.endswith(".L") or (market == "US" and "." in symbol):
+            raise CalendarUnavailable("Market/symbol has no verified exchange mapping.")
 
     def bounds(self, market, day):
-        _, zone, opening, closing = MARKETS[market]
-        hours = self.overrides.get((market, day), (opening, closing) if day.weekday() < 5 else None)
-        if hours is None:
+        if (market, day) in self.overrides:
+            hours = self.overrides[market, day]
+            if hours is None:
+                return None
+            zone = MARKETS[market][1]
+            return tuple(datetime.combine(day, t, ZoneInfo(zone)).astimezone(timezone.utc) for t in hours)
+        if market not in EXCHANGES or not COVERAGE[0] <= day <= COVERAGE[1]:
+            raise CalendarUnavailable("Exchange calendar unavailable for market/date.")
+        calendar = _exchange(EXCHANGES[market])
+        label = day.isoformat()
+        if label not in calendar.schedule.index:
             return None
-        return tuple(datetime.combine(day, t, ZoneInfo(zone)).astimezone(timezone.utc) for t in hours)
+        return (calendar.session_open(label).to_pydatetime(), calendar.session_close(label).to_pydatetime())
+
+    def previous_session(self, market, day):
+        for _ in range(370):
+            day -= timedelta(days=1)
+            if self.bounds(market, day):
+                return day
+        raise CalendarUnavailable("No previous session in calendar.")
+
+    def completed_daily(self, market, day, observed_at):
+        bounds = self.bounds(market, day)
+        return bounds is not None and bounds[1] <= utc(observed_at)
 
     def next_open(self, market, after):
         after = utc(after)

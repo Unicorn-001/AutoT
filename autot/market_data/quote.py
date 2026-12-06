@@ -42,7 +42,23 @@ class Quote:
             override = float(assessed_price) != self.price
         except (TypeError, ValueError, OverflowError):
             override = True
-        return dict(fetched_price=self.price, price_source=self.source,
+        calendar_evidence = {'status': 'CALENDAR_UNAVAILABLE'}
+        try:
+            from zoneinfo import ZoneInfo
+            from autot.paper_trade.scan_context import symbol_market
+            from autot.paper_trade.sessions import SessionCalendar, MARKETS
+            calendar = SessionCalendar()
+            market = symbol_market(self.symbol)
+            calendar.validate_instrument(market, self.symbol)
+            if self.quote_timestamp is not None:
+                day = self.quote_timestamp.astimezone(ZoneInfo(MARKETS[market][1])).date()
+                bounds = calendar.bounds(market, day)
+                regular = bool(bounds and bounds[0] <= self.quote_timestamp < bounds[1])
+                calendar_evidence = dict(status='REGULAR' if regular else 'OUTSIDE_REGULAR',
+                                         session=day.isoformat(), calendar=calendar.metadata())
+        except ValueError:
+            pass
+        return dict(calendar_evidence=calendar_evidence, fetched_price=self.price, price_source=self.source,
                     quote_timestamp=self.quote_timestamp.isoformat() if self.quote_timestamp else None,
                     quote_age_seconds=age,
                     stale=bool(self.session_label == 'REGULAR' and age is not None and age > STALE_QUOTE_SECONDS),

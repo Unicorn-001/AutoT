@@ -1,3 +1,4 @@
+from tests.calendar_fixtures import SyntheticCalendar
 """Full-precision, currency-separated forward performance and bar evidence."""
 from copy import deepcopy
 from decimal import Decimal as D
@@ -13,6 +14,7 @@ from tests.test_paper_audit import legacy_copy
 
 def test_currency_separation_and_full_precision_metrics(setup):
     service, _, _ = setup
+    service.calendar = SyntheticCalendar()
     entries = []
     for currency, market in [('USD', 'US'), ('GBP', 'UK'), ('INR', 'IN')]:
         seed = confirm(service, key=market, market=market)

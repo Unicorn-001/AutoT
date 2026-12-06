@@ -17,7 +17,8 @@ def symbol_market(symbol):
     return "US"
 
 
-def observe_analysis(analyse_func, contexts, *, interval, market=None, clock=None):
+def observe_analysis(analyse_func, contexts, *, interval, market=None, clock=None, calendar=None):
+    calendar = calendar or SessionCalendar()
     @wraps(analyse_func)
     def analyse(symbol, data, benchmark, tracker):
         # Missing/invalid provenance must only disable paper eligibility, never a scan.
@@ -28,12 +29,14 @@ def observe_analysis(analyse_func, contexts, *, interval, market=None, clock=Non
                 stamp = data.index[-1]
                 if stamp.tzinfo is not None:
                     stamp = stamp.tz_convert(ZoneInfo(MARKETS[chosen_market][1]))
-                close = SessionCalendar().signal_close(chosen_market, stamp.date())
+                calendar.validate_instrument(chosen_market, symbol)
+                close = calendar.signal_close(chosen_market, stamp.date())
                 observed = (clock or (lambda: datetime.now(timezone.utc)))()
                 context.update(market=chosen_market, signal_time=close.isoformat(),
-                               observed_at=observed.isoformat(), eligible=close <= observed)
+                               observed_at=observed.isoformat(), eligible=close <= observed,
+                               calendar=calendar.metadata())
         except (AttributeError, ValueError, TypeError, KeyError):
-            pass
+            context["reason"] = "Calendar or completed daily candle unavailable for this instrument."
         contexts[symbol] = context
         return analyse_func(symbol, data, benchmark, tracker)
     return analyse

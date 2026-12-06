@@ -37,7 +37,9 @@ class Provider:
     (.5, .5, -5, 'RISK_ON'), (-.5, -.5, 5, 'RISK_OFF'), (.49, .49, 0, 'NEUTRAL'),
 ])
 def test_regimes(spy, qqq, vix, regime):
-    result = assess(data(spy, qqq, vix), now=NOW, side='BUY')
+    class VerifiedFixtureCalendar(SessionCalendar):
+        supports_vix = True  # Synthetic evidence exercises unchanged regime thresholds.
+    result = assess(data(spy, qqq, vix), now=NOW, side='BUY', calendar=VerifiedFixtureCalendar())
     assert result['market_regime'] == regime
     assert result['alignment'] == ('MIXED' if regime == 'NEUTRAL' else 'SUPPORTIVE' if regime == 'RISK_ON' else 'OPPOSED')
 
@@ -212,9 +214,9 @@ def test_explicit_holiday_and_early_close_overrides():
         assert c['freshness'] == 'RECENT_SESSION'
         assert c['prior_close'] == (101 if now.endswith('18:01Z') else 100)
         assert len(a['calendar']['overrides']) == 2
-    # Missing holidays are never inferred from missing data under the default.
+    # The default now knows Thanksgiving without an override.
     a = assess(raw, now=pd.Timestamp('2026-11-27T13:00Z').to_pydatetime())
-    assert a['components']['SPY']['freshness'] == 'STALE'
+    assert a['components']['SPY']['freshness'] == 'RECENT_SESSION'
 
 
 def test_terminal_minute_carry_forward_requires_completed_session_reference():
@@ -264,13 +266,13 @@ def test_vix_same_day_daily_completion_not_assumed_from_equity_close():
     c = a['components']['^VIX']
     assert c['state'] == 'UNKNOWN'
     assert c['price'] == 101  # no substitution with potentially unfinished daily value
-    assert 'VIX_SESSION_COMPLETION_UNVERIFIED' in c['reason_codes']
+    assert 'VIX_CALENDAR_UNAVAILABLE' in c['reason_codes']
     raw = session_data()
     raw['^VIX']['timestamp'] = '2026-11-24T21:15Z'
     a = assess(raw, now=pd.Timestamp('2026-11-25T13:00Z').to_pydatetime())
-    assert a['components']['^VIX']['freshness'] == 'RECENT_SESSION'
-    assert a['components']['^VIX']['price'] == 102
-    assert a['components']['^VIX']['observation_kind'] == 'DAILY_CLOSE'
+    assert a['components']['^VIX']['freshness'] == 'UNKNOWN'
+    assert a['components']['^VIX']['price'] == 101
+    assert a['components']['^VIX']['observation_kind'] == 'INTRADAY'
 
 
 def test_calendar_roundtrip_and_saved_freshness():

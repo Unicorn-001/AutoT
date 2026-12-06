@@ -10,6 +10,7 @@ from autot.paper_trade import audit
 from autot.paper_trade.intraday import HistoryUnavailable
 from autot.paper_trade.ledger import ConcurrentUpdate
 from autot.paper_trade.sessions import BAR, MARKETS, SessionCalendar, utc
+from autot.paper_trade.recovery import execution_eligibility, require_historical_account_state
 from autot.portfolio.pnl import calculate_pnl
 from autot.position.position_size_calculator import PositionSizeCalculator
 from autot.risk.risk_reward import calculate_risk_reward_ratio
@@ -20,7 +21,8 @@ LOGGER = logging.getLogger(__name__)
 STATE_FIELDS = ("status", "fill_price", "filled_at", "last_checked_at", "exit_price", "closed_at",
                 "realized_pnl", "unrealized_pnl", "current_price", "pnl_percent", "exit_reason",
                 "intrabar_sequence_ambiguous", "ambiguity_reason", "review_required", "review_reason",
-                "manual_close_requested_at", "cancelled_at", "data_source", "fill_time_risk_check")
+                "manual_close_requested_at", "cancelled_at", "data_source", "fill_time_risk_check",
+                "calendar_recovery", "diagnostic", "execution_evidence")
 
 
 def now_utc():
@@ -43,7 +45,7 @@ def quote_scale(market, quote_currency):
         return D(1)
     if market == "UK" and quote_currency in ("GBp", "GBX"):
         return D("0.01")
-    raise ValueError("Quote currency does not match the selected market account.")
+    raise HistoryUnavailable("Quote currency does not match the selected market account.", "INVALID_QUOTE_UNITS")
 
 
 def size_position(capital, risk_percent, signal_price, stop_loss):
@@ -72,6 +74,7 @@ def build_snapshot(opportunity, *, market, index_name, signal_time, timeframe,
     symbol = normalize_index_symbol(opportunity["symbol"], exchange)
     if symbol != opportunity["symbol"]:
         raise ValueError("Use the scanner's normalized Yahoo symbol.")
+    calendar.validate_instrument(market, symbol, metadata.get("instrument_type", "EQUITY"))
     scale = quote_scale(market, quote_currency)
     prices = [D(opportunity[k], positive=True) * scale for k in ("entry_price", "stop_loss", "take_profit")]
     # Reuse validation, but preserve the original reported ratio, never overwrite it.
@@ -92,6 +95,7 @@ def build_snapshot(opportunity, *, market, index_name, signal_time, timeframe,
         "account_capital": str(D(capital)), "risk_percent": str(D(risk_percent)),
         "risk_amount": str(sizing.risk_amount), "risk_per_share": str(sizing.risk_per_share),
         "quantity": sizing.quantity, "intended_position_value": str(prices[0] * sizing.quantity),
+        "calendar": calendar.metadata(),
         "eligible_at": calendar.next_open(market, max(signal_time, created_at)).isoformat(),
     }
     if opportunity.get("strategy_features") is not None:
@@ -127,24 +131,27 @@ def evaluate_bars(trade, batch, *, end, calendar, events=None, fill_recheck=None
     state = {key: trade.get(key) for key in STATE_FIELDS}
     if state["status"] not in ("PENDING_ENTRY", "OPEN"):
         return state
+    require_historical_account_state(trade)
     trade = dict(trade)
     end = utc(end)
     if quote_scale(trade["market"], batch.quote_currency) != D(trade["quote_scale"]):
-        raise HistoryUnavailable("Quote unit changed; review required.")
-    start = utc(state["last_checked_at"]) + BAR if state["last_checked_at"] else utc(trade["eligible_at"])
+        raise HistoryUnavailable("Quote unit changed; review required.", "INVALID_QUOTE_UNITS")
+    start = utc(state["last_checked_at"]) + BAR if state["last_checked_at"] else execution_eligibility(trade, calendar)
     bars = {}
     for bar in batch.bars:
         if bar.timestamp in bars:
             raise HistoryUnavailable("Duplicate intraday timestamps; review required.")
         bars[bar.timestamp] = bar
-    state.update(review_required=False, review_reason=None, data_source=batch.source)
+    state.update(review_required=False, review_reason=None, diagnostic=None, data_source=batch.source,
+                 execution_evidence=batch.evidence)
     scale = D(trade["quote_scale"])
     for stamp in calendar.completed_starts(trade["market"], start, end):
         if state['status'] == 'PENDING_ENTRY':
-            events.append(audit.event('ENTRY_ELIGIBLE', state, when=trade['eligible_at'],
-                                      before=state['status'], identity=trade['eligible_at']))
+            events.append(audit.event('ENTRY_ELIGIBLE', state, when=execution_eligibility(trade, calendar).isoformat(),
+                                      before=state['status'], identity=execution_eligibility(trade, calendar).isoformat()))
         if stamp not in bars:
-            state.update(review_required=True, review_reason="Missing expected 5m bar or calendar exception; review required.")
+            state.update(review_required=True, review_reason="MISSING_EXECUTION_BAR: Missing expected 5m bar; obtain historical evidence, never skip forward.")
+            state['diagnostic'] = diagnostic(trade, stamp, end, batch.source, 'MISSING_EXECUTION_BAR')
             events.append(audit.event('MISSING_EXPECTED_BAR', state, when=stamp.isoformat(),
                                       before=state['status'], reason=state['review_reason'],
                                       identity=stamp.isoformat()))
@@ -287,20 +294,32 @@ class PaperTradingService:
                                'bars_processed', 'warnings_count', 'errors_count'), 0)
         updated, conflicts = [], 0
         fatal = False
+        diagnostics = []
         try:
             for trade in self.ledger.active_trades():
                 counts['trades_considered'] += 1
                 end = utc(self.clock())
                 start = utc(trade['last_checked_at']) + BAR if trade['last_checked_at'] else utc(trade['eligible_at'])
-                if next(self.calendar.completed_starts(trade['market'], start, end), None) is None:
-                    updated.append(trade)
-                    if trade['review_required']:
-                        counts['warnings_count'] += 1
-                    continue
                 events = []
-                phase = 'provider'
+                phase = 'calendar'
                 try:
-                    batch = self.provider.get_intraday_bars(trade['symbol'], start, end, interval='5m')
+                    if hasattr(self.calendar, 'validate_instrument'):
+                        self.calendar.validate_instrument(trade['market'], trade['symbol'])
+                    eligible = execution_eligibility(trade, self.calendar)
+                    start = utc(trade['last_checked_at']) + BAR if trade['last_checked_at'] else eligible
+                    require_historical_account_state(trade)
+                    if next(self.calendar.completed_starts(trade['market'], start, end), None) is None:
+                        updated.append(trade)
+                        if trade['review_required']:
+                            counts['warnings_count'] += 1
+                        continue
+                    phase = 'provider'
+                    from autot.paper_trade.intraday import YahooIntradayProvider
+                    provider_context = (dict(market=trade['market'], quote_currency=trade['quote_currency'],
+                                             quote_scale=trade['quote_scale'], calendar=self.calendar)
+                                        if isinstance(self.provider, YahooIntradayProvider) else {})
+                    batch = self.provider.get_intraday_bars(trade['symbol'], start, end, interval='5m',
+                                                            **provider_context)
                     phase = 'persistence'
                     def evaluate(fill_recheck):
                         nonlocal phase
@@ -320,13 +339,20 @@ class PaperTradingService:
                     counts['warnings_count'] += 1
                     updated.append(self.ledger.get(trade['trade_id']))
                     continue
-                except ValueError:
+                except ValueError as error:
                     counts['errors_count'] += 1
                     LOGGER.warning('Paper provider/execution verification failed for trade %s', trade['trade_id'])
                     # Roll back evaluated events along with a rejected state change.
                     state = {key: trade.get(key) for key in STATE_FIELDS}
-                    state.update(review_required=True,
-                                 review_reason='Intraday update could not be verified (history, quote units or capital). Review server logs; no execution invented.')
+                    category = getattr(error, 'code', 'EXECUTION_UNVERIFIED')
+                    detail = diagnostic(trade, start, end, type(self.provider).__name__, category)
+                    if getattr(error, 'plan', None):
+                        detail['original_eligible_at'] = trade['eligible_at']
+                        detail['expected_execution_session'] = error.plan['corrected_eligible_at'][:10]
+                        detail['corrected_eligible_at'] = error.plan['corrected_eligible_at']
+                    diagnostics.append(detail)
+                    state.update(review_required=True, diagnostic=detail,
+                                 review_reason=category + ': ' + detail['next_action'])
                     failures = []
                     if phase == 'provider':
                         failures.append(audit.event('DATA_UNAVAILABLE', state, when=end.isoformat(),
@@ -339,6 +365,14 @@ class PaperTradingService:
                         counts['warnings_count'] += 1
                         updated.append(self.ledger.get(trade['trade_id']))
                         continue
+                if state.get('review_required') and state.get('diagnostic') and state['diagnostic'] not in diagnostics:
+                    diagnostics.append(state['diagnostic'])
+                if state.get('review_required') and not state.get('diagnostic'):
+                    detail = diagnostic(trade, start, end, type(self.provider).__name__, 'MISSING_EXECUTION_BAR')
+                    diagnostics.append(detail)
+                check = state.get('fill_time_risk_check')
+                if check and check['decision'] == 'REJECT':
+                    diagnostics.append(diagnostic(trade, start, end, type(self.provider).__name__, check['reason']))
                 counts['trades_updated'] += int(any(state.get(k) != trade.get(k) for k in STATE_FIELDS))
                 counts['warnings_count'] += int(state['review_required'])
                 updated.append(result)
@@ -358,6 +392,24 @@ class PaperTradingService:
             self.ledger.finish_run(run_id, counts, status, {'concurrent_conflicts': conflicts,
                                                           'aborted': fatal,
                                                           'error_category': 'ABORTED' if fatal else
+                                                          diagnostics[0]['category'] if diagnostics else
                                                           'UPDATE_UNVERIFIED' if counts['errors_count'] else
-                                                          'REVIEW_REQUIRED' if counts['warnings_count'] else None})
+                                                          'REVIEW_REQUIRED' if counts['warnings_count'] else None,
+                                                          'diagnostics': diagnostics})
         return updated
+
+
+def diagnostic(trade, start, end, provider, category):
+    actions = {
+        'RECOVERY_AUTHORIZATION_REQUIRED': 'Review holiday correction proposal and obtain explicit user authorization.',
+        'HISTORICAL_ACCOUNT_STATE_UNVERIFIED': 'Keep pending; verified historical account evidence and a reviewed reconstruction mechanism are required.',
+        'CALENDAR_UNAVAILABLE': 'Verify instrument mapping and install the reviewed calendar coverage.',
+        'PROVIDER_CONNECTION_FAILURE': 'Retry the provider connection; retain the historical requested range.',
+        'INVALID_QUOTE_UNITS': 'Verify currency and quote units before execution.',
+        'INVALID_STOP_RELATIVE_TO_FILL': 'Keep the recorded fill-time rejection; do not alter the original stop.',
+    }
+    return dict(symbol=trade['symbol'], trade_id=trade['trade_id'],
+                expected_execution_session=start.date().isoformat(), requested_start=start.isoformat(),
+                requested_end=end.isoformat(), provider=provider, category=category,
+                failure_reason=('EXCHANGE_HOLIDAY_SCHEDULING_MISMATCH' if category == 'RECOVERY_AUTHORIZATION_REQUIRED' else category),
+                next_action=actions.get(category, 'Obtain complete historical opening candles; do not substitute a later session.'))

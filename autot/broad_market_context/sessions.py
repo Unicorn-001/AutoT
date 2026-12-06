@@ -8,11 +8,7 @@ US_ZONE = ZoneInfo(MARKETS['US'][1])
 
 
 def previous_session(calendar, day):
-    for _ in range(370):
-        day -= timedelta(days=1)
-        if calendar.bounds('US', day):
-            return day
-    raise ValueError('No previous US session in calendar.')
+    return calendar.previous_session('US', day)
 
 
 def session_context(now, calendar):
@@ -25,19 +21,19 @@ def session_context(now, calendar):
 
 
 def calendar_metadata(calendar):
-    return dict(model=type(calendar).__name__, weekday_fallback=type(calendar) is SessionCalendar,
-                overrides=[dict(market=market, date=day.isoformat(),
-                                hours=[t.isoformat() for t in hours] if hours else None)
-                           for (market, day), hours in sorted(calendar.overrides.items())])
+    return calendar.metadata() if hasattr(calendar, 'metadata') else dict(model=type(calendar).__name__)
 
 
 def saved_calendar(metadata):
-    # Do not reinterpret custom calendar evidence using today's default calendar.
-    if not metadata or metadata.get('model') != 'SessionCalendar':
+    # Legacy weekday evidence cannot be reinterpreted using V2 holiday rules.
+    from autot.paper_trade.sessions import CALENDAR_VERSION
+    if (not metadata or metadata.get('model') != 'SessionCalendar'
+            or metadata.get('source') != 'exchange_calendars'
+            or metadata.get('version') != CALENDAR_VERSION):
         return None
     return SessionCalendar({(v['market'], date.fromisoformat(v['date'])):
                             tuple(time.fromisoformat(t) for t in v['hours']) if v['hours'] else None
-                            for v in metadata['overrides']})
+                            for v in metadata.get('overrides', [])})
 
 
 def freshness(stamp, kind, now, tolerance, calendar, *, symbol=None):

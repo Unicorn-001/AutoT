@@ -1,3 +1,4 @@
+from tests.calendar_fixtures import SyntheticCalendar
 from copy import deepcopy
 from pathlib import Path
 
@@ -24,7 +25,7 @@ def ui(tmp_path, monkeypatch):
     monkeypatch.setattr(SettingsLoader, "load", lambda: {"BACKTEST_PERIOD": "5y", "BACKTEST_INTERVAL": "1d", "TOP_N_STOCKS": "10"})
     now = [CREATED]
     provider = Provider()
-    service = PaperTradingService(Ledger(), provider, clock=lambda: now[0])
+    service = PaperTradingService(Ledger(), provider, calendar=SyntheticCalendar(), clock=lambda: now[0])
     monkeypatch.setattr(paper_display, "paper_service", lambda: service)
     return service, provider, now
 

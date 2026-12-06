@@ -1,3 +1,4 @@
+from tests.calendar_fixtures import SyntheticCalendar
 """Offline evidence tests with durable ledgers and known outcomes."""
 import csv
 import io
@@ -35,7 +36,7 @@ def seed(ledger, *, key='one', pnl='100', side='BUY', market='US', mode='FORWARD
             feature('SUPERTREND', side), feature('BOLLINGER', 'SELL' if side == 'BUY' else 'BUY'), feature('ADX', 'HOLD')])
     snap = build_snapshot(row, market=market, index_name='Test', signal_time=CREATED-timedelta(hours=1),
                           timeframe='1d', quote_currency={'US': 'USD', 'UK': 'GBP', 'IN': 'INR'}[market],
-                          capital=10000, risk_percent=1, metadata={}, created_at=CREATED, calendar=SessionCalendar())
+                          capital=10000, risk_percent=1, metadata={}, created_at=CREATED, calendar=SyntheticCalendar())
     # Arbitrary cohort metadata in a legacy import fixture, not a newly validated admission.
     if mode is not None:
         snap.update(mode=mode)

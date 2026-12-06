@@ -1,3 +1,4 @@
+from tests.calendar_fixtures import SyntheticCalendar
 """Offline forward-execution scenarios with explicit clocks and supplied bars."""
 
 from copy import deepcopy
@@ -61,6 +62,10 @@ def bar(o=100, h=104, l=96, c=101, stamp=OPEN):
 @pytest.mark.parametrize("market,currency", [("US", "USD"), ("UK", "GBP"), ("IN", "INR")])
 def test_confirmation_snapshot_and_restart(setup, side, market, currency):
     service, _, _ = setup
+    if market == 'IN':
+        with pytest.raises(ValueError, match='calendar|mapping'):
+            confirm(service, side, market=market)
+        return
     t = confirm(service, side, market=market)
     assert t["status"] == "PENDING_ENTRY"
     assert t["fill_price"] is None and t["filled_at"] is None
@@ -280,6 +285,7 @@ def test_historical_stop_precedes_manual_request(setup):
 
 def test_currency_summaries_and_capital_reservations(setup):
     service, _, _ = setup
+    service.calendar = SyntheticCalendar()
     for market in ("US", "UK", "IN"):
         confirm(service, key=market, market=market)
     summaries = service.ledger.summaries()
@@ -362,6 +368,10 @@ def test_sizing_reuses_existing_calculator():
 @pytest.mark.parametrize("market,summer,winter", [("US", 13, 14), ("UK", 7, 8), ("IN", 3, 3)])
 def test_calendar_timezones_dst_and_weekends(market, summer, winter):
     calendar = SessionCalendar()
+    if market == 'IN':
+        with pytest.raises(ValueError, match='unavailable'):
+            calendar.bounds(market, date(2026, 7, 6))
+        return
     assert calendar.bounds(market, date(2026, 7, 6))[0].hour == summer
     assert calendar.bounds(market, date(2026, 12, 7))[0].hour == winter
     assert calendar.bounds(market, date(2026, 10, 17)) is None

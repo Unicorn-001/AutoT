@@ -1,5 +1,9 @@
 # Broader Market Context V1
 
+> Calendar V2 supersedes the weekday-calendar limitations described below. See
+> [EXCHANGE_CALENDAR.md](EXCHANGE_CALENDAR.md) for supported markets, diagnostics
+> and the authorization-required existing-trade recovery procedure.
+
 Broad-market context is **advisory only**. V1 does not alter trade decisions,
 strategy signals, rankings, risk sizing, execution, existing market-context
 thresholds, or broker safety rules. It cannot approve, reject, cancel, resize or

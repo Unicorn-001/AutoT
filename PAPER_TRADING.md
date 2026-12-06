@@ -1,5 +1,9 @@
 # Prospective Paper Trading V1
 
+> Calendar V2 supersedes the weekday-calendar limitations described below. See
+> [EXCHANGE_CALENDAR.md](EXCHANGE_CALENDAR.md) for supported markets, diagnostics
+> and the authorization-required existing-trade recovery procedure.
+
 This workflow consumes qualified AutoT daily opportunities and records forward
 simulations. It does not connect a broker, execute real trades, train strategies,
 or change scanner formulas, scores, rankings, benchmarks or download workers.

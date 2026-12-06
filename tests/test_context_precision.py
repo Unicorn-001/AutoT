@@ -1,3 +1,4 @@
+from tests.calendar_fixtures import SyntheticCalendar
 """Offline exact-boundary regressions for both advisory context services."""
 from copy import deepcopy
 from decimal import Decimal, localcontext
@@ -88,7 +89,7 @@ def test_relative_neighbours_not_rounded_into_boundary(spy_price,strength):
     ('66.499999999999999999999999999999','FALLING'),
 ])
 def test_vix_threshold_preserved(price,state):
-    c=component('^VIX',bar('70',price),'offline',Rules(),NOW)
+    c=component('^VIX',bar('70',price),'offline',Rules(),NOW,calendar=SyntheticCalendar())
     assert c['state']==state
 
 
