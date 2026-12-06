@@ -33,6 +33,10 @@ def render_system_health():
     paper = status['paper']
     for column, key, label in zip(st.columns(2), ('pending', 'open'), ('Pending paper trades', 'Open paper trades')):
         column.metric(label, paper.get(key) if paper.get(key) is not None else 'Unavailable')
+    for column, key, label in zip(st.columns(3), ('held', 'active_monitoring', 'outstanding_reviews'),
+                                  ('Held trades', 'Active monitoring count', 'Outstanding review warnings')):
+        column.metric(label, paper.get(key) if paper.get(key) is not None else 'Unavailable')
+    st.write('Monitor operational status: ' + paper['health'])
     st.write('Recent warnings / errors')
     issues = []
     for run in status['scanner'].get('recent_issues', []):

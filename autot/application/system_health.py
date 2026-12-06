@@ -97,6 +97,8 @@ def classify(status, now, *, service):
                 return 'ATTENTION', 'Next expected run timestamp is invalid.'
             if overdue > HEARTBEAT_GRACE_SECONDS:
                 return 'ATTENTION', 'Next expected run is overdue despite a held process lock.'
+        if service == 'paper' and status.get('held'):
+            return 'HEALTHY_WITH_HOLDS', 'Monitor is operational; authorized holds remain isolated and require review.'
         return 'IDLE', 'Process heartbeat is fresh; waiting for the next cycle.'
 
     if service == 'paper' and phase == 'UPDATING':
@@ -107,6 +109,8 @@ def classify(status, now, *, service):
             return 'ATTENTION', 'Paper update has exceeded its configured cadence plus heartbeat grace.'
     elif age > HEARTBEAT_GRACE_SECONDS:
         return 'ATTENTION', 'Heartbeat is stale for this service phase.'
+    if service == 'paper' and status.get('held'):
+        return 'HEALTHY_WITH_HOLDS', 'Monitor is operational; authorized holds remain isolated and require review.'
     return 'HEALTHY', 'Process lock is held and timing is within the service cadence.'
 
 

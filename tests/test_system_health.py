@@ -144,7 +144,7 @@ def test_workspace_navigation():
     app.radio[0].set_value('System Health / Status').run()
     assert not app.exception
     assert any(s.value == 'System Health / Status' for s in app.subheader)
-    assert [m.value for m in app.metric] == ['IDLE', 'IDLE', '0', '0']
+    assert [m.value for m in app.metric] == ['IDLE', 'IDLE', '0', '0', '0', '0', '0']
 
 
 def test_corrupt_settings_is_not_reported_as_healthy():
@@ -163,7 +163,7 @@ def test_corrupt_storage_workspace_still_renders():
     path.write_bytes(b'broken')
     app = AppTest.from_string('from autot.application.system_health_display import render_system_health\nrender_system_health()').run()
     assert not app.exception
-    assert [m.value for m in app.metric] == ['IDLE', 'ATTENTION', 'Unavailable', 'Unavailable']
+    assert [m.value for m in app.metric] == ['IDLE', 'ATTENTION', 'Unavailable', 'Unavailable', 'Unavailable', 'Unavailable', 'Unavailable']
 
 
 @pytest.mark.parametrize('phase', ['loading_universe', 'loading_market_data', 'analysing'])

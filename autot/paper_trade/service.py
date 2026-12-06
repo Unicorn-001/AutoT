@@ -295,8 +295,12 @@ class PaperTradingService:
         updated, conflicts = [], 0
         fatal = False
         diagnostics = []
+        held = []
         try:
             for trade in self.ledger.active_trades():
+                if trade.get('operational_hold'):
+                    held.append(trade['trade_id'])
+                    continue
                 counts['trades_considered'] += 1
                 end = utc(self.clock())
                 start = utc(trade['last_checked_at']) + BAR if trade['last_checked_at'] else utc(trade['eligible_at'])
@@ -385,12 +389,16 @@ class PaperTradingService:
                 status = 'PARTIAL' if counts['bars_processed'] else 'FAILED'
             elif counts['warnings_count']:
                 status = 'PARTIAL'
-            elif not counts['trades_considered']:
+            elif not counts['trades_considered'] and not held:
                 status = 'NO_WORK'
             else:
                 status = 'SUCCESS'
             self.ledger.finish_run(run_id, counts, status, {'concurrent_conflicts': conflicts,
                                                           'aborted': fatal,
+                                                          'held_trade_ids': held,
+                                                          'held_count': len(held),
+                                                          'operational_status': status if status not in ('SUCCESS', 'NO_WORK') else
+                                                          'HEALTHY_WITH_HOLDS' if held else 'CLEAR',
                                                           'error_category': 'ABORTED' if fatal else
                                                           diagnostics[0]['category'] if diagnostics else
                                                           'UPDATE_UNVERIFIED' if counts['errors_count'] else

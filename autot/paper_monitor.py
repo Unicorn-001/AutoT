@@ -38,7 +38,7 @@ def read_status(database=None, *, settings=None):
                   interval_minutes=config.paper_update_interval_minutes,
                   process_status='ACTIVE' if monitor_active(path) else 'NOT DETECTED',
                   heartbeat=None, next_expected_run=None, phase=None, pid=None,
-                  pending=0, open=0, last_run=None, last_success=None, last_failure=None)
+                  pending=0, open=0, held=0, active_monitoring=0, outstanding_reviews=0, last_run=None, last_success=None, last_failure=None)
     if not path.exists():
         return result
     db = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
@@ -60,6 +60,13 @@ def read_status(database=None, *, settings=None):
                                   "FROM trades GROUP BY status"):
                 if row['status'] in ('PENDING_ENTRY', 'OPEN'):
                     result['pending' if row['status'] == 'PENDING_ENTRY' else 'open'] = row['n']
+        if 'trades' in tables:
+            result['outstanding_reviews'] = db.execute(
+                "SELECT count(*) FROM trades WHERE json_extract(state, '$.review_required')=1"
+            ).fetchone()[0]
+        if 'paper_trade_holds' in tables:
+            result['held'] = db.execute('SELECT count(*) FROM paper_trade_holds WHERE active=1').fetchone()[0]
+        result['active_monitoring'] = result['pending'] + result['open'] - result['held']
         if 'paper_update_runs' in tables:
             for key, clause in [('last_run', ''), ('last_success', " AND status='SUCCESS'"),
                                 ('last_failure', " AND status IN ('FAILED','PARTIAL')")]:

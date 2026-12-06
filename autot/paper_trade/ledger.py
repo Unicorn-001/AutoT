@@ -80,6 +80,8 @@ class Ledger:
             db.execute("CREATE UNIQUE INDEX IF NOT EXISTS trade_intent_unique "
                        "ON trades(opportunity_id, intent_key)")
             audit.initialize(db, self.decode)
+            from autot.paper_trade.holds import initialize as initialize_holds
+            initialize_holds(db)
             from autot.notifications import initialize
             initialize(db)
             db.execute("""CREATE TABLE IF NOT EXISTS paper_trade_rejections (
@@ -110,25 +112,38 @@ class Ledger:
         if check and check['decision'] in ('ACCEPT', 'RESIZE'):
             snapshot['quantity'] = check['approved_quantity']
         return dict(snapshot, **state,
-                    trade_id=row["trade_id"], revision=row["revision"],
+                    trade_id=row["trade_id"], revision=row["revision"], operational_hold=None,
                     confirmation_key=row["confirmation_key"],
                     opportunity_id=row["opportunity_id"], intent_key=row["intent_key"])
 
+    def hold_history(self, trade_id):
+        with self.connection() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT * FROM paper_hold_events WHERE trade_id=? ORDER BY event_id", (trade_id,))]
+
+    def authorize_hold(self, trade_id, **authorization):
+        from autot.paper_trade.holds import authorize
+        return authorize(self, trade_id, **authorization)
+
+    def _with_hold(self, db, row):
+        from autot.paper_trade.holds import current
+        return dict(self.decode(row), operational_hold=current(db, row["trade_id"]))
+
     def all(self):
         with self.connection() as db:
-            return [self.decode(r) for r in db.execute("SELECT * FROM trades ORDER BY rowid")]
+            return [self._with_hold(db, r) for r in db.execute("SELECT * FROM trades ORDER BY rowid")]
 
     def get(self, trade_id):
         with self.connection() as db:
             row = db.execute("SELECT * FROM trades WHERE trade_id=?", (trade_id,)).fetchone()
             if row is None:
                 raise ValueError("Paper trade not found.")
-            return self.decode(row)
+            return self._with_hold(db, row)
 
     def by_confirmation(self, key):
         with self.connection() as db:
             row = db.execute("SELECT * FROM trades WHERE confirmation_key=?", (key,)).fetchone()
-            return self.decode(row) if row else None
+            return self._with_hold(db, row) if row else None
 
     @staticmethod
     def _by_opportunity(db, identity):
@@ -142,7 +157,7 @@ class Ledger:
     def by_opportunity(self, snapshot):
         with self.connection() as db:
             row = self._by_opportunity(db, opportunity_identity(snapshot))
-            return self.decode(row) if row else None
+            return self._with_hold(db, row) if row else None
 
     @staticmethod
     def _summaries(db):
@@ -231,11 +246,11 @@ class Ledger:
         with self._admission_transaction(key, snapshot) as db:
             previous = db.execute("SELECT * FROM trades WHERE confirmation_key=?", (key,)).fetchone()
             if previous:
-                return self.decode(previous)
+                return self._with_hold(db, previous)
             if not create_another:
                 previous = self._by_opportunity(db, identity)
                 if previous:
-                    return self.decode(previous)
+                    return self._with_hold(db, previous)
             currency, capital = snapshot["currency"], snapshot["account_capital"]
             db.execute("INSERT OR IGNORE INTO accounts VALUES (?, ?)", (currency, capital))
             summary = self._summaries(db)[currency]
@@ -252,7 +267,7 @@ class Ledger:
             trade = self.decode(db.execute("SELECT * FROM trades WHERE trade_id=?", (trade_id,)).fetchone())
             audit.append(db, trade, audit.event("TRADE_CREATED", state, when=snapshot["created_at"]),
                          revision_before=None, revision_after=0)
-            return trade
+            return dict(trade, operational_hold=None)
 
     def update(self, trade, state, *, events=(), run_id=None, evaluator=None):
         with self.connection() as db:
@@ -260,6 +275,11 @@ class Ledger:
             current = db.execute('SELECT * FROM trades WHERE trade_id=?', (trade['trade_id'],)).fetchone()
             if current is None or current['revision'] != trade['revision']:
                 raise ConcurrentUpdate('Trade changed during monitoring; retry the update.')
+            from autot.paper_trade.holds import current as current_hold
+            if current_hold(db, trade["trade_id"]):
+                raise ConcurrentUpdate("Trade is on operational hold; explicit release is required.")
+            if state is not None and "operational_hold" in state:
+                raise ValueError("Hold state can only change through explicit authorization.")
             persisted_trade = self.decode(current)
             def fill_recheck(price, fill_time):
                 from autot.paper_trade.recovery import require_historical_account_state
@@ -289,6 +309,8 @@ class Ledger:
                                                         trade['side'])) if price is not None else '0'
                     events = ()  # Rebuild required transitions with approved P&L.
             state = dict(state)
+            if "operational_hold" in state:
+                raise ValueError("Hold state can only change through explicit authorization.")
             from autot.paper_trade.recovery import require_historical_account_state
             if state.get('calendar_recovery') != persisted_trade.get('calendar_recovery'):
                 raise ValueError('Recovery records can only be created by explicit atomic authorization.')
@@ -349,6 +371,9 @@ class Ledger:
             row = db.execute('SELECT * FROM trades WHERE trade_id=?', (trade_id,)).fetchone()
             if row is None:
                 raise ValueError('Paper trade not found.')
+            from autot.paper_trade.holds import current as current_hold
+            if current_hold(db, trade_id):
+                raise ValueError("Release the operational hold before recovery authorization.")
             trade = self.decode(row)
             existing = trade.get('calendar_recovery')
             if existing:
@@ -373,7 +398,7 @@ class Ledger:
                          before=trade['status'], reason=state['review_reason'], identity='recovery:' + plan['proposal_id']),
                          revision_before=trade['revision'], revision_after=trade['revision'] + 1,
                          recorded_at=recorded_at)
-            return self.decode(db.execute('SELECT * FROM trades WHERE trade_id=?', (trade_id,)).fetchone())
+            return self._with_hold(db, db.execute('SELECT * FROM trades WHERE trade_id=?', (trade_id,)).fetchone())
 
     def events(self, trade_id):
         with self.connection() as db:
@@ -408,7 +433,7 @@ class Ledger:
 
     def active_trades(self):
         with self.connection() as db:
-            return [self.decode(r) for r in db.execute(
+            return [self._with_hold(db, r) for r in db.execute(
                 "SELECT * FROM trades WHERE json_extract(state, '$.status') "
                 "IN ('PENDING_ENTRY','OPEN') ORDER BY rowid")]
 

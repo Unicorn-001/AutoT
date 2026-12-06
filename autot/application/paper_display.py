@@ -332,6 +332,8 @@ def render_paper_dashboard():
                 updated = service.update_positions()
             run = service.ledger.get_run(service.last_update_run_id)
             message = f"Checked {len(updated)} pending/open paper trades. Run status: {run['status']}."
+            import json
+            message += ' Operational status: ' + json.loads(run['summary_json']).get('operational_status', run['status'])
             if run['status'] in ('SUCCESS', 'NO_WORK'):
                 st.success(message)
             else:
@@ -342,6 +344,7 @@ def render_paper_dashboard():
         render_portfolio_exposure(service)
         trades = service.ledger.all()
         render_trade_counts(trades, summaries)
+        st.metric("Held trades", sum(bool(t.get("operational_hold")) for t in trades))
         for status, title in [("OPEN", "Open Positions"), ("CLOSED", "Closed Trades"),
                               ("PENDING_ENTRY", "Pending Entries"), ("CANCELLED", "Cancelled Trades")]:
             st.subheader(title)
@@ -358,7 +361,8 @@ def render_paper_dashboard():
                     st.json(trade)
                     if trade["review_required"]:
                         st.warning(trade["review_reason"])
-                    if status == "PENDING_ENTRY" and st.button("Cancel pending entry", key=f"cancel_{trade['trade_id']}"):
+                    render_hold_actions(service.ledger, trade)
+                    if status == "PENDING_ENTRY" and not trade.get("operational_hold") and st.button("Cancel pending entry", key=f"cancel_{trade['trade_id']}"):
                         service.cancel(trade["trade_id"])
                         st.rerun()
                     if status == "OPEN":
@@ -395,7 +399,7 @@ def render_monitor_status(ledger):
             return
         st.write(f"Configured: {'ON' if status['configured'] else 'OFF'} · "
                  f"Process: {status['process_status']} · Interval: {status['interval_minutes']} minutes")
-        st.write(f"Active trades: {status['pending'] + status['open']} · "
+        st.write(f"Active monitoring: {status['active_monitoring']} · Held: {status['held']} · "
                  f"Pending: {status['pending']} · Open: {status['open']}")
         st.write(f"Last heartbeat: {status['heartbeat'] or 'Never'} · Phase: {status['phase'] or 'Unknown'}")
         st.write(f"Next expected run: {status['next_expected_run'] or 'Unavailable'}")
@@ -429,3 +433,36 @@ def render_notifications(ledger):
                 st.caption('No notification history yet.')
         except Exception:
             st.warning('Notification status unavailable.')
+
+
+def render_hold_actions(ledger, trade):
+    """Each rendered confirmation is bound to the displayed ID and revision."""
+    from decimal import Decimal
+    held = trade.get('operational_hold')
+    if held:
+        st.warning('Operational hold: ' + held['reason'])
+        st.write('Hold timestamp: ' + format_timestamp(held['recorded_at']))
+        capital = Decimal(trade['signal_price']) * trade['quantity']
+        risk = abs(Decimal(trade['signal_price']) - Decimal(trade['stop_loss'])) * trade['quantity']
+        st.write(f"Held reserved capital: {format_money(capital, trade['currency'])} · "
+                 f"Held reserved risk: {format_money(risk, trade['currency'])}")
+    history = ledger.hold_history(trade['trade_id'])
+    if history:
+        st.write('Hold audit history')
+        st.dataframe(history, hide_index=True)
+    if trade['status'] != 'PENDING_ENTRY':
+        return
+    action = 'RELEASE' if held else 'HOLD'
+    label = 'Release hold' if held else 'Place on hold'
+    key = f"hold_{trade['trade_id']}_{trade['revision']}_{action}"
+    st.caption(f"{label} · Trade {trade['trade_id']} · Revision {trade['revision']}. "
+               'Capital and portfolio risk remain reserved. Release resumes ordinary monitoring; '
+               'calendar, historical recovery and execution safety gates still apply.')
+    with st.form(key):
+        reason = st.text_input('Hold reason' if not held else 'Release reason', key=key+'_reason')
+        confirmed = st.checkbox('I explicitly confirm ' + label.lower() + ' for this trade and revision', key=key+'_confirm')
+        if st.form_submit_button(label):
+            ledger.authorize_hold(trade['trade_id'], expected_revision=trade['revision'], action=action,
+                                  reason=reason, authorized_by='local-paper-ui', authorization_key=key,
+                                  confirmed=confirmed)
+            st.rerun()
