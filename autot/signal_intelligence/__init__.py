@@ -1,0 +1,1 @@
+"""Independent signal performance research."""
