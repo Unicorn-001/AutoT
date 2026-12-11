@@ -141,7 +141,7 @@ def test_workspace_and_restart_do_not_recover_scans(monkeypatch):
 
 def test_workspace_navigation():
     app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'web_app.py')).run()
-    app.radio[0].set_value('System Health / Status').run()
+    app.button(key='nav:System Health / Status').click().run()
     assert not app.exception
     assert any(s.value == 'System Health / Status' for s in app.subheader)
     assert [m.value for m in app.metric] == ['IDLE', 'IDLE', '0', '0', '0', '0', '0']

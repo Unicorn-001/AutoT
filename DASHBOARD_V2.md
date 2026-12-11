@@ -1,0 +1,168 @@
+# AutoT Dashboard V2
+
+## Scope and architecture findings
+
+Phase 1 starts at `2885e14` on `feature/dashboard-v2`, in AutoT-intelligence only.
+Streamlit 1.65.0; baseline supplied: 1,922 repository tests. This is presentation
+work, with no engine, execution, research-source or risk-rule changes.
+
+`web_app.py` initializes runtime and configuration with protected startup errors,
+loads settings, selects a workspace, and dispatches to existing display functions.
+Originally an unkeyed horizontal Workspace radio defaulted to Scanner. Broker and
+System Health returned before scan status. All other workspaces shared the status
+fragment. Saved results are loaded through `ScanStore().latest()` and retained as
+`session_state['scan']` in Scanner. Latest successful/partial saved results can
+predate the latest attempted run; these are separate observations.
+
+### Service review for Home
+
+* `ScanStore().latest()` reads saved JSON. The constructor ensures scanner schema
+  and notification outbox tables exist; this existing initialization is retained.
+  Home never creates a scan run or writes a result.
+* `system_health.snapshot(integrity=False)` projects settings, scanner locks and
+  persisted state, paper-monitor counts, recovery diagnostics and backup metadata.
+  Its paper reader uses SQLite read-only mode; it does not instantiate Ledger or
+  PaperTradingService. Recovery `diagnostics` reads evidence, not recovery actions.
+  Lock checks briefly probe existing locks without creating or retaining them.
+  Backup health reads metadata and does not create or restore backups.
+* Home marks paper counts unavailable when recovery identifies missing/error
+  storage, rather than interpreting the paper reader's missing-file zero defaults
+  as observed counts.
+* `SignalIntelligenceReader` reads allowlisted saved resources. Home lists research
+  and simulation metadata and reads only the latest supported completed simulation
+  summary. It never reads outcomes, instruments, configurations or freeze contents.
+* Existing runtime probing and SettingsStore initialization remain unchanged.
+  Read-only Home means no trading/research/configuration mutations, not a promise
+  of zero startup filesystem writes.
+
+## Functionality preservation matrix
+
+| Workspace / display | Preserved functionality and evidence | Verification |
+| --- | --- | --- |
+| Scanner / scan_display | Market/index normalization, benchmark choice, CSV upload, form inputs, Run Scan, refresh; counts, failures, ranked/top results, opportunity reasons, saved source/profile evidence; paper opportunity review | test_web_app, test_scan_status_web, test_dashboard_v2 |
+| Paper Trading / paper_display and paper_journal | Currency accounts, pending/open/closed trades, explicit update/cancel/close, review warnings, holds/releases, monitor and notification diagnostics, admission/exposure, fill comparison, performance journal and exports | paper, paper audit/holds/monitor, portfolio risk and notifications web tests |
+| Real Trade Journal | Manual add/edit/close workflows, open/incomplete and closed records, details and execution comparisons | test_real_trade_journal_web |
+| Broker / eToro Demo | Explicit connection/quote requests, linked confirmed demo orders, reconciliation, confirmed close, shadow comparison; demo-only restriction | existing broker tests; global status navigation coverage |
+| Research Laboratory / signal_intelligence_display | Simple/Advanced modes; independent run selectors; Overview, Signal performance, Strategy comparison, Trade explorer, Risk intelligence, Data quality, Forward validation, Advanced evidence & exports; filters, pagination, original JSON downloads | test_signal_intelligence_display; navigation and Home read allowlist tests |
+| Settings | Active profile/revision/hash, enforced vs inactive limits, profile activation, draft editing, reset/restore confirmation, explicit versioned save, protected semantics, history | test_settings_web; draft navigation regression |
+| System Health / Status | 15-second fragment; locks/heartbeats, configured vs observed status, counts/holds/reviews, warnings, runtime directory, recovery and backup diagnostics | existing system health tests; global status coverage |
+| Embedded context and strategy displays | Market, broad-market and sector context, supporting evidence; strategy analysis, outcome completeness, candidate observations and CSV/draft proposal exports | existing context and strategy web tests; unchanged renderers |
+| New Home | Saved scan overview and ordered historical previews, paper counts, observed automation state, small research summaries, warnings and workspace shortcuts | test_dashboard_v2 |
+
+No workspace interior was rewritten. Controls, exports and evidence remain in
+their original workspaces; Home is an additional summary, not a replacement.
+
+## Navigation and session-state contracts
+
+Native sidebar buttons use stable `nav:<original workspace label>` keys. The
+non-widget `workspace` session key defaults to Home, survives app and fragment
+reruns, and resets to Home in a new browser session. Original seven dispatch
+identities remain exactly unchanged. Home shortcuts use `home:<workspace>` and
+the same callback. The sidebar groups WORKSPACE, TRADING, INTELLIGENCE and SYSTEM
+contain only implemented pages. Streamlit owns collapse and mobile layout.
+
+Existing `scan`, `paper_draft`, `paper_preview`, `paper_rejected_draft`,
+`real_trade_detail`, and settings draft/version/epoch contracts are retained.
+Research widget keys remain unchanged. Home never overwrites `scan`.
+
+Scanner's existing `universe_mode`, `market`, `scanner_index`, `custom_benchmark`
+and new explicit `scanner_period`, `scanner_interval`, `scanner_top_n` keys are
+kept across navigation to prevent Streamlit widget cleanup losing submitted
+values. Country/index normalization still runs before rendering the index widget.
+Browser-side edits inside the scanner form are not sent until submission: leaving
+before submitting may lose them. CSV uploads remain transient and must be
+reattached after leaving Scanner. The Scanner UI explains both limitations.
+
+Settings already captures field edits in `settings_draft` on each widget rerun.
+That draft persists across navigation, including invalid values. The original
+identity check reloads it when another settings revision/profile becomes active.
+Settings profile-name, note, duplicate-profile checkbox and profile selector are
+widget-local and reset after leaving, as before; this phase does not promise
+persistence for those auxiliary controls. Paper confirmation form widget values
+retain existing Streamlit lifecycle semantics; its durable review identity and
+snapshot are unchanged. No activation or save occurs on navigation.
+
+## Scanner submission and global status
+
+The original form validates nonblank period/interval and in-memory CSV input
+(size, UTF-8, symbol column and symbols) before assembling the same request from
+saved settings. Settings warnings block submission. Only Run Scan calls the
+existing background `launch`; success reruns the app. Failures stay generic in
+the browser with details logged server-side. No new worker or launch path exists.
+
+Exactly one call to unchanged `render_scan_status()` is placed after navigation
+and before any workspace dispatch, including Broker, Home and System Health.
+Its `@st.fragment(run_every='2s')` remains unchanged. The health workspace retains
+its independent 15-second fragment. Status read failures retain existing handling.
+Startup failure still exits before navigation/status, preserving startup protection.
+
+Queued, starting, loading/fetching, analysing, ranking, completed, partial,
+failed and no-work presentations are unchanged. Real processed/total counts are
+used; missing totals produce no percentage. Symbol processing is not overall
+completion. Durable status supports navigation and new sessions; saved results
+remain available during/after a subsequent scan. Home snapshots update on full
+rerun or Refresh dashboard; only the global status fragment polls every two seconds.
+
+## Safety boundaries and presentation
+
+Home does not call broker clients, paper trading/reconciliation services, market
+price providers, research engines, configuration saves or profile activation.
+It does not change frozen files, strategy calculations, ranking or risk enforcement.
+Existing paper confirmation, admission checks, quote-unit acknowledgement,
+idempotency and protected execution semantics remain intact. Broker remains
+explicit-confirmation demo only; real-money execution is not introduced.
+
+Home labels absent/invalid values Unavailable, preserves saved opportunity order,
+shows at most five previews and explicitly labels reference prices historical in
+scanner quote units. Saved market/universe/profile/period/interval come from the
+saved result, never current settings. Trade quality is a score, not a success
+probability. Research profile counts refer to saved simulation summary profiles,
+not active trading configuration profiles. Forward labels are descriptive saved
+cohorts, not proof of freeze integrity, forward profitability or trading readiness.
+
+New reusable components supply headings, metric rows, text status indicators,
+empty states, UTC timestamps, opportunity previews and advanced disclosure.
+Native Streamlit containers/widgets provide responsive layout without injected
+HTML, JavaScript, CSS selectors or fixed widths. `.streamlit/config.toml` sets a
+dark-first palette and a light-mode accent using supported theme configuration:
+https://docs.streamlit.io/develop/api-reference/configuration/config.toml
+Status includes text rather than relying on colour alone.
+
+## Implementation phases
+
+1. **Current: shell and read-only Home.** Inventory, grouped navigation, one global
+   status fragment, reusable presentation helpers, supported theme, deterministic
+   safety/state tests and full regression.
+2. **Future, separate scope:** refine individual workspace presentation after
+   review, preserving the inventory and detailed evidence/exports.
+3. **Future, separate scope:** evaluate richer summaries and usability/accessibility
+   improvements with explicit requirements and further testing. No placeholder
+   pages or engine changes are included here.
+
+## Validation and operation
+
+Existing AppTest navigation calls now select stable sidebar button keys; tests
+that exercise scanner controls explicitly enter Scanner after the new Home default.
+The startup failure test still exercises initialization directly. Existing
+behavioural assertions remain intact. New deterministic Home/shell tests use
+isolated runtime storage, synthetic saved records and forbidden-action spies.
+
+Launch from this worktree with `python -m streamlit run web_app.py`.
+Set `AUTOT_DATA_DIR` to the intended runtime directory for isolated manual review.
+No commit or merge is part of this task. See final delivery for regression results.
+
+### Phase 1 verification results
+
+* Targeted UI regression: **153 passed** (28.46 seconds).
+* Additional Home, daily-scanner, health and relocation/runtime checks:
+  **107 passed** (8.24 seconds), including three further Home edge-case tests.
+* Final full repository suite: **1,939 passed** (46.58 seconds), consisting of
+  the 1,922-test baseline plus 17 new dashboard cases.
+* `git diff --check`: clean. Streamlit 1.65.0 parses the dark/light theme and
+  sidebar override. The darker selected-navigation accent has 5.56:1 contrast
+  against white button text; the suggested blue remains the main dark accent.
+* Initial regression failures were old navigation/default-page assumptions;
+  their setup was adapted without removing behavioural assertions.
+* No manual desktop/mobile browser visual review was performed. Responsive
+  behaviour uses native Streamlit sidebar, columns and stretch-width controls.
+* No commits, merges, engine edits or modifications to other worktrees.

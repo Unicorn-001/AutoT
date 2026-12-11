@@ -13,7 +13,7 @@ APP = str(Path(__file__).resolve().parents[1] / 'web_app.py')
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv('AUTOT_DATA_DIR', str(tmp_path))
     app = AppTest.from_file(APP).run()
-    app.radio[0].set_value('Settings').run()
+    app.button(key='nav:Settings').click().run()
     return app
 
 
@@ -52,7 +52,7 @@ def test_save_new_profile_and_version_then_restart(app):
     assert SettingsStore().load().profile.profile_version == 2
     assert SettingsStore().profiles()[1] == saved.profile
     restarted = AppTest.from_file(APP).run()
-    restarted.radio[0].set_value('Settings').run()
+    restarted.button(key='nav:Settings').click().run()
     assert not restarted.exception
     assert any('US Swing v2' in s.value for s in restarted.subheader)
     assert len(SettingsStore().history()) == 2
@@ -89,7 +89,7 @@ def test_activate_profile_and_restore_are_explicit(app):
 def test_scanner_uses_saved_defaults(app):
     SettingsStore().save(changed(scanner={'country': 'India', 'index': 'nifty100', 'history_period': '1y',
                                         'top_ranked_count': 7}), expected_version=0)
-    app.radio[0].set_value('Scanner').run()
+    app.button(key='nav:Scanner').click().run()
     assert not app.exception
     assert by_label(app.selectbox, 'Market').value == 'India'
     assert by_label(app.selectbox, 'Index').value == 'nifty100'
@@ -145,7 +145,7 @@ def test_global_restore_confirmation_save_and_history(app):
 ])
 def test_dependent_country_indices_share_registry(app, workspace, country_label, index_label):
     from autot.universe.index_definitions import indices_for_country
-    app.radio[0].set_value(workspace).run()
+    app.button(key="nav:" + workspace).click().run()
     for country in ['United States', 'India', 'United Kingdom', 'United States']:
         by_label(app.selectbox, country_label).set_value(country).run()
         assert not app.exception

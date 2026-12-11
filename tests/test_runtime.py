@@ -120,7 +120,7 @@ assert SettingsLoader.load()['BACKTEST_PERIOD'] == '5y'
 assert load_universe('autot/universe/us_stocks.csv')
 initialize_runtime()
 assert ensure_yfinance_cache().parent == Path({str(tmp_path / 'external-data')!r})
-app = AppTest.from_file(str(PROJECT_ROOT / 'web_app.py')).run()
+app = AppTest.from_file(str(PROJECT_ROOT / 'web_app.py')).run().button(key='nav:Scanner').click().run()
 assert not app.exception
 assert not app.error
 assert app.selectbox[0].value == 'Market Index'

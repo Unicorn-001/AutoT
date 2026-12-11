@@ -45,7 +45,7 @@ def test_exposure_view_reads_active_limits_without_mutation(ui):
     create(service,state)
     before=dump(service.ledger)
     app=AppTest.from_file(APP).run()
-    app.radio[0].set_value('Paper Trading').run()
+    app.button(key='nav:Paper Trading').click().run()
     assert not app.exception and not app.error
     values={m.label:m.value for m in app.metric}
     assert values['Account equity'] == '$10,000.00'
@@ -73,7 +73,7 @@ def test_rejection_history_is_reviewable_without_performance_trade(ui):
         create(service, state)
     before = dump(service.ledger)
     app = AppTest.from_file(APP).run()
-    app.radio[0].set_value('Paper Trading').run()
+    app.button(key='nav:Paper Trading').click().run()
     assert not app.exception
     assert any('BUY trades are disabled' in m.value for m in app.markdown)
     assert not service.ledger.all() and dump(service.ledger) == before
@@ -83,7 +83,7 @@ def test_settings_distinguishes_configured_and_enforced_limits(ui):
     store = SettingsStore()
     store.save(changed(risk={'enforce_position_limit': True}), expected_version=0)
     app = AppTest.from_file(APP).run()
-    app.radio[0].set_value('Settings').run()
+    app.button(key='nav:Settings').click().run()
     assert not app.exception
     table = next(d.value for d in app.dataframe if 'Configured' in d.value.columns).set_index('Limit')
     assert table.loc['Risk/trade', 'Status'] == 'ENFORCED'

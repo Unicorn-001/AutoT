@@ -20,7 +20,7 @@ def enter(app, label, value, index=0):
 
 def start():
     app = AppTest.from_file(APP).run()
-    app.radio[0].set_value('Real Trade Journal').run()
+    app.button(key='nav:Real Trade Journal').click().run()
     assert not app.exception
     return app
 

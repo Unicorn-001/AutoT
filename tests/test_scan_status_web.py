@@ -37,7 +37,7 @@ def test_status_reads_persisted_phases_and_real_counts(outcome, phase, label, pr
                             symbols_fetched=4, symbols_analyzed=2, symbols_failed=1)
     # A running worker owns this lock; status reads must not interrupt it.
     with database_lock(store.path, 'scan', blocking=False):
-        app = AppTest.from_file(APP).run()
+        app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
         assert not app.exception
         assert label in app.status[0].label
         bars = app.get('progress')
@@ -59,9 +59,9 @@ def test_progress_survives_navigation_reruns_and_new_session(monkeypatch):
     store, run = create_run(status='RUNNING', phase='analysing', symbols_total=10,
                             symbols_analyzed=2, symbols_failed=1)
     with database_lock(store.path, 'scan', blocking=False):
-        app = AppTest.from_file(APP).run()
+        app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
         for workspace in ['Paper Trading', 'Real Trade Journal', 'Settings', 'Scanner']:
-            app.radio[0].set_value(workspace).run()
+            app.button(key="nav:" + workspace).click().run()
             assert not app.exception
             assert 'Analyzing' in app.status[0].label
             assert app.get('progress')[0].proto.value == 30
@@ -69,7 +69,7 @@ def test_progress_survives_navigation_reruns_and_new_session(monkeypatch):
         store.save(run)
         app.run()
         assert app.get('progress')[0].proto.value == 80
-        fresh = AppTest.from_file(APP).run()
+        fresh = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
         assert fresh.get('progress')[0].proto.value == 80
         assert len(store.runs()) == 1
 
@@ -77,7 +77,7 @@ def test_progress_survives_navigation_reruns_and_new_session(monkeypatch):
 def test_unknown_total_has_no_invented_percentage():
     store, _ = create_run(status='RUNNING', phase='analysing', symbols_analyzed=2)
     with database_lock(store.path, 'scan', blocking=False):
-        app = AppTest.from_file(APP).run()
+        app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
         assert not app.exception
         assert not app.get('progress')
         assert any('Symbols processed: 2' in item.value for item in app.caption)
@@ -90,7 +90,7 @@ def test_submission_displays_queued_job_without_running_scan_in_ui(monkeypatch):
         calls.append(request)
         return ScanStore().create(request)['scan_run_id']
     monkeypatch.setattr(daily_scanner, 'launch', launch)
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     app.button[0].click().run()
     assert not app.exception
     assert 'Queued / starting' in app.status[0].label
@@ -104,7 +104,7 @@ def test_status_read_failure_does_not_block_workspace(monkeypatch, error):
     def fail():
         raise error
     monkeypatch.setattr(daily_scanner, 'read_status', fail)
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     assert not app.exception
     assert app.button[0].label == 'Run Scan'
     assert any('Scan status unavailable' in item.value for item in app.warning)

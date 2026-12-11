@@ -9,7 +9,7 @@ from tests.test_strategy_analysis import seed
 
 def show():
     app=AppTest.from_file(APP).run()
-    app.radio[0].set_value('Paper Trading').run()
+    app.button(key='nav:Paper Trading').click().run()
     next(t for t in app.toggle if t.label=='Show Strategy Analysis').set_value(True).run()
     return app
 

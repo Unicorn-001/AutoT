@@ -314,13 +314,13 @@ def test_navigation_restart_loads_completed_results(monkeypatch):
     service = scanner()
     service.once()
     monkeypatch.setattr(ds, 'launch', lambda *a: pytest.fail('Viewing must not scan'))
-    app = AppTest.from_file(str(ds.PROJECT_ROOT / 'web_app.py')).run()
+    app = AppTest.from_file(str(ds.PROJECT_ROOT / 'web_app.py')).run().button(key='nav:Scanner').click().run()
     assert not app.exception
     assert app.session_state['scan']['outputs']['results'][0]['symbol'] == 'AAA'
-    app.radio[0].set_value('Settings').run()
-    app.radio[0].set_value('Scanner').run()
+    app.button(key='nav:Settings').click().run()
+    app.button(key='nav:Scanner').click().run()
     assert app.session_state['scan']['outputs']['results'][0]['symbol'] == 'AAA'
-    restarted = AppTest.from_file(str(ds.PROJECT_ROOT / 'web_app.py')).run()
+    restarted = AppTest.from_file(str(ds.PROJECT_ROOT / 'web_app.py')).run().button(key='nav:Scanner').click().run()
     assert restarted.session_state['scan']['outputs']['results'][0]['symbol'] == 'AAA'
 
 

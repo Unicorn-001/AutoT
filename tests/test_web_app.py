@@ -54,7 +54,7 @@ def test_web_scan_uses_service_and_keeps_results_between_reruns(monkeypatch):
         }
 
     monkeypatch.setattr(scanner_service, "run_scan", scan)
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     config = ConfigurationManager()
     assert app.selectbox[0].value == "Market Index"
     assert not calls
@@ -90,7 +90,7 @@ def test_web_scan_failure_without_results_reports_failure(monkeypatch):
         raise ValueError("No batch data downloaded")
 
     monkeypatch.setattr(scanner_service, "run_scan", fail)
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     app.button[0].click().run()
     assert not app.exception
     assert app.error[0].value == "Scan failed. Check the universe source, market-data settings and server logs."
@@ -103,7 +103,7 @@ def test_web_rejects_blank_inputs_without_scanning(monkeypatch):
         raise AssertionError("Scan should not start")
 
     monkeypatch.setattr(scanner_service, "run_scan", unexpected)
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     app.text_input[0].set_value(" ")
     app.button[0].click().run()
     assert not app.exception
@@ -128,7 +128,7 @@ def test_web_online_selection_injects_provider_and_runs_shared_scanner(monkeypat
     monkeypatch.setattr(IndexUniverseProvider, "load", load)
     monkeypatch.setattr(MarketDataManager, "get_batch_stock_data", batch)
     monkeypatch.setattr(MarketDataManager, "get_stock_data", lambda *args: object())
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     app.selectbox[2].select("nasdaq100").run()
     assert [field.label for field in app.text_input] == ["Backtest period", "Interval"]
     assert not calls
@@ -166,7 +166,7 @@ def test_completed_scan_counts_reasons_and_opportunities(monkeypatch, missing, a
         return dict(row, symbol=symbol), object()
 
     monkeypatch.setattr(main, "analyse_stock", analyse)
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     app.button[0].click().run()
     assert not app.exception
     failed = int(missing or analysis_failure)
@@ -210,7 +210,7 @@ def test_no_trade_opportunities_preserves_ranked_hold_results(monkeypatch):
                 "top_results": [row], "trade_opportunities": [], "trade_decisions": {}}
 
     monkeypatch.setattr(scanner_service, "run_scan", scan)
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     app.button[0].click().run()
     assert not app.exception
     assert app.metric[4].value == "0"
@@ -235,7 +235,7 @@ def test_upload_runs_shared_scanner_and_survives_reruns(monkeypatch, tmp_path):
 
     monkeypatch.setattr(scanner_service, "run_scan", scan)
     monkeypatch.chdir(tmp_path)
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     app.selectbox[0].select("Upload CSV").run()
     app.file_uploader[0].set_value(("stocks.csv", b"symbol\nAAPL\nMSFT\n", "text/csv"))
     app.button[0].click().run()
@@ -253,7 +253,7 @@ def test_upload_runs_shared_scanner_and_survives_reruns(monkeypatch, tmp_path):
 @pytest.mark.parametrize("content", [None, b"ticker\nAAPL\n", b"symbol\n/secret/path\n"])
 def test_invalid_upload_does_not_start_scan(monkeypatch, content):
     monkeypatch.setattr(scanner_service, "run_scan", lambda **kwargs: pytest.fail("No scan"))
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     app.selectbox[0].select("Upload CSV").run()
     if content is not None:
         app.file_uploader[0].set_value(("stocks.csv", content, "text/csv"))
@@ -270,7 +270,7 @@ def test_scan_errors_are_private_but_logged(monkeypatch, caplog):
         raise OSError(secret_marker)
 
     monkeypatch.setattr(scanner_service, "run_scan", fail)
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     app.button[0].click().run()
     assert not app.exception
     assert secret_marker not in app.error[0].value
@@ -302,7 +302,7 @@ def test_analysis_errors_are_private_in_diagnostics_and_session(monkeypatch, cap
     monkeypatch.setattr(MarketDataManager, "get_stock_data", lambda *args: object())
     monkeypatch.setattr(MarketDataManager, "get_batch_stock_data", lambda **kwargs: {"AAA": object()})
     monkeypatch.setattr(main, "analyse_stock", fail)
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     app.button[0].click().run()
     assert not app.exception
     assert app.dataframe[0].value.iloc[0]["reason"] == "Analysis failed; see server logs."
@@ -330,7 +330,7 @@ def test_selected_index_benchmark_reaches_scanner_and_persists(monkeypatch, coun
         kwargs["diagnostics"].update(usable_market_data_count=0, failures=[])
         return dict(symbols=symbols, results=[], ranked_results=[], top_results=[], trade_opportunities=[], trade_decisions={})
     monkeypatch.setattr(scanner_service, "run_scan", scan)
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     app.selectbox[1].select(country).run()
     from autot.universe.index_definitions import INDICES
     assert app.selectbox[2].options == [d.index_name for d in INDICES.values() if d.country == country]
@@ -367,7 +367,7 @@ def test_stale_source_warning_survives_rerun(monkeypatch):
     from autot.market_data.market_data_manager import MarketDataManager
     monkeypatch.setattr(MarketDataManager, "get_stock_data", lambda *a: object())
     monkeypatch.setattr(MarketDataManager, "get_batch_stock_data", lambda **kw: {})
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     app.button[0].click().run()
     for _ in range(2):
         assert not app.exception
@@ -381,7 +381,7 @@ def test_index_total_failure_is_clear_and_private(monkeypatch):
     def fail(provider):
         raise UniverseLoadError("sensitive-provider-marker")
     monkeypatch.setattr(IndexUniverseProvider, "load", fail)
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     app.button[0].click().run()
     assert not app.exception
     assert "Scan failed" in app.error[0].value
@@ -410,14 +410,14 @@ def test_research_navigation_preserves_scan_status_and_results(monkeypatch, stat
     monkeypatch.setattr(scan_store.ScanStore, "latest", lambda self: None)
     monkeypatch.setattr(scan_display, "render_scan_results", lambda saved: None)
     monkeypatch.setattr(paper_display, "render_opportunity_actions", lambda saved: None)
-    at = AppTest.from_file(APP).run()
-    assert at.radio[0].options == ["Scanner", "Paper Trading", "Broker / eToro Demo", "Real Trade Journal",
-                                  "Settings", "System Health / Status", "Research Laboratory"]
+    at = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
+    assert [b.label for b in at.sidebar.button] == ["Home", "Scanner", "Paper Trading", "Real Trade Journal",
+                                                        "Broker / eToro Demo", "Research Laboratory", "Settings", "System Health / Status"]
     saved = {"sentinel": "existing scan"}
     at.session_state["scan"] = saved
     for workspace in ("Research Laboratory", "Scanner", "Research Laboratory", "Scanner"):
         before = len(calls)
-        at.radio[0].set_value(workspace).run()
+        at.button(key="nav:" + workspace).click().run()
         assert not at.exception
         assert len(calls) > before
         assert at.session_state["scan"] == saved

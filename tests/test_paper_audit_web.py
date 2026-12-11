@@ -8,7 +8,7 @@ from tests.test_paper_audit import legacy_copy
 
 def show_journal():
     app = AppTest.from_file(APP).run()
-    app.radio[0].set_value('Paper Trading').run()
+    app.button(key='nav:Paper Trading').click().run()
     app.toggle[0].set_value(True).run()
     return app
 

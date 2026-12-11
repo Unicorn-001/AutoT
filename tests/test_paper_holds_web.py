@@ -8,7 +8,7 @@ def test_hold_requires_confirmation_and_release_is_explicit(ui):
     service, provider, _ = ui
     trade = confirm(service)
     app = AppTest.from_file(APP).run()
-    app.radio[0].set_value('Paper Trading').run()
+    app.button(key='nav:Paper Trading').click().run()
     def button(label):
         return next(b for b in app.button if b.label == label)
     button('Place on hold').click().run()
@@ -40,7 +40,7 @@ def test_stale_displayed_confirmation_does_not_authorize_new_revision(ui):
     service, _, _ = ui
     trade = confirm(service)
     app = AppTest.from_file(APP).run()
-    app.radio[0].set_value('Paper Trading').run()
+    app.button(key='nav:Paper Trading').click().run()
     next(t for t in app.text_input if t.label == 'Hold reason').set_value('Reviewed old revision')
     next(c for c in app.checkbox if 'explicitly confirm' in c.label).check()
     changed = service.ledger.update(trade, dict(

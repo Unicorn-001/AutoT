@@ -41,7 +41,7 @@ def saved_scan(market="US"):
 
 
 def start_review(market="US"):
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     app.session_state["scan"] = saved_scan(market)
     app.run()
     button(app, f"Paper Trade · {saved_scan(market)['outputs']['symbols'][0]}").click().run()
@@ -62,8 +62,8 @@ def test_review_confirm_rerun_and_dashboard_restart(ui, market, currency):
     assert service.ledger.all()[0]["currency"] == currency
     app.run()
     assert len(service.ledger.all()) == 1
-    app = AppTest.from_file(APP).run()
-    app.radio[0].set_value("Paper Trading").run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
+    app.button(key='nav:Paper Trading').click().run()
     assert not app.exception
     assert any(s.value == "Pending Entries" for s in app.subheader)
     assert len(service.ledger.all()) == 1
@@ -120,7 +120,7 @@ def test_dashboard_manual_update_is_explicit_and_persistent(ui):
     button(app, "Calculate quantity").click().run()
     button(app, "Confirm Paper Trade").click().run()
     assert not provider.calls
-    app.radio[0].set_value("Paper Trading").run()
+    app.button(key='nav:Paper Trading').click().run()
     assert not provider.calls
     provider.bars = [bar()]
     now[0] = OPEN + BAR
@@ -134,7 +134,7 @@ def test_dashboard_manual_update_is_explicit_and_persistent(ui):
 
 
 def test_incomplete_daily_or_intraday_scan_cannot_confirm(ui):
-    app = AppTest.from_file(APP).run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
     saved = saved_scan()
     saved["paper_signal_context"]["AAPL"]["eligible"] = False
     app.session_state["scan"] = saved
@@ -151,8 +151,8 @@ def test_storage_errors_are_private(ui, monkeypatch):
     def fail():
         raise OSError("/private/operator/secret")
     monkeypatch.setattr(paper_display, "paper_service", fail)
-    app = AppTest.from_file(APP).run()
-    app.radio[0].set_value("Paper Trading").run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
+    app.button(key='nav:Paper Trading').click().run()
     assert not app.exception
     assert app.error and "/private" not in app.error[0].value
 
@@ -256,8 +256,8 @@ def test_summary_tables_details_restart_and_no_ledger_changes(ui):
     with service.ledger.connection() as db:
         persisted_before = list(db.iterdump())
     for _ in range(2):
-        app = AppTest.from_file(APP).run()
-        app.radio[0].set_value("Paper Trading").run()
+        app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
+        app.button(key='nav:Paper Trading').click().run()
         assert not app.exception and not app.error
         opened, closed, pending, cancelled = [d.value for d in app.dataframe]
         assert opened.iloc[0]["Entry"] == "478.00"
@@ -294,7 +294,7 @@ def test_summary_tables_details_restart_and_no_ledger_changes(ui):
         assert list(db.iterdump()) == persisted_before
     # Scanner state and its rendered results survive dashboard navigation.
     app.session_state["scan"] = saved_scan()
-    app.radio[0].set_value("Scanner").run()
+    app.button(key='nav:Scanner').click().run()
     assert not app.exception and app.session_state["scan"] == saved_scan()
     assert button(app, "Paper Trade · AAPL")
 
@@ -310,8 +310,8 @@ def test_cancel_action_preserves_history(ui):
     from tests.test_prospective_paper import confirm
     service, _, _ = ui
     trade = confirm(service)
-    app = AppTest.from_file(APP).run()
-    app.radio[0].set_value("Paper Trading").run()
+    app = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
+    app.button(key='nav:Paper Trading').click().run()
     button(app, "Cancel pending entry").click().run()
     assert not app.exception
     assert service.ledger.get(trade["trade_id"])["status"] == "CANCELLED"

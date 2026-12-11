@@ -7,6 +7,8 @@ import streamlit as st
 # Apply before application imports as well as runtime initialization failures.
 st.set_option("client.showErrorDetails", "none")
 
+from autot.application.dashboard_navigation import render_navigation
+from autot.application.home_display import render_home
 from autot.application.scan_display import render_scan_results, render_scan_status
 from autot.application.real_trade_journal_display import render_real_trade_journal
 from autot.application.paper_display import render_paper_dashboard, render_opportunity_actions
@@ -23,8 +25,6 @@ LOGGER = logging.getLogger(__name__)
 
 def main():
     st.set_page_config(page_title="AutoT", layout="wide")
-    st.title("AutoT")
-    st.caption("Scan stocks and review ranked results and trade opportunities.")
 
     try:
         initialize_runtime()
@@ -38,7 +38,11 @@ def main():
     active = store.load()
     if store.warning:
         st.warning(store.warning)
-    workspace = st.radio("Workspace", ["Scanner", "Paper Trading", "Broker / eToro Demo", "Real Trade Journal", "Settings", "System Health / Status", "Research Laboratory"], horizontal=True)
+    workspace = render_navigation()
+    render_scan_status()
+    if workspace == "Home":
+        render_home()
+        return
     if workspace == 'Broker / eToro Demo':
         from autot.application.broker_display import render_broker
         render_broker()
@@ -47,7 +51,6 @@ def main():
         from autot.application.system_health_display import render_system_health
         render_system_health()
         return
-    render_scan_status()
     if workspace == "Research Laboratory":
         from autot.application.signal_intelligence_display import render_signal_intelligence
         render_signal_intelligence()
@@ -62,6 +65,8 @@ def main():
         render_paper_dashboard()
         return
 
+    st.header("Scanner")
+    st.caption("Submitted inputs are kept across navigation. Submit form edits before leaving; reattach CSV uploads when returning.")
     source = st.selectbox("Universe mode", ["Market Index", "Upload CSV"], key="universe_mode")
     definition = None
     benchmark_symbol = "SPY"
@@ -90,9 +95,9 @@ def main():
                 "Universe CSV", type=["csv"], max_upload_size=1,
                 help="UTF-8 CSV with a symbol column; up to 1 MB and 10,000 symbols. Processed in memory.",
             )
-        period = st.text_input("Backtest period", value=active.settings.scanner.history_period)
-        interval = st.text_input("Interval", value=active.settings.scanner.interval)
-        top_n = st.number_input("Number of top stocks", min_value=1, value=active.settings.scanner.top_ranked_count, step=1)
+        period = st.text_input("Backtest period", value=active.settings.scanner.history_period, key="scanner_period")
+        interval = st.text_input("Interval", value=active.settings.scanner.interval, key="scanner_interval")
+        top_n = st.number_input("Number of top stocks", min_value=1, value=active.settings.scanner.top_ranked_count, step=1, key="scanner_top_n")
         submitted = st.form_submit_button("Run Scan")
 
     if submitted:

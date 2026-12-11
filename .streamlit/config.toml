@@ -1,0 +1,18 @@
+[theme]
+base = "dark"
+
+[theme.dark]
+backgroundColor = "#10141C"
+secondaryBackgroundColor = "#1B222E"
+primaryColor = "#5599E8"
+textColor = "#F1F5F9"
+greenColor = "#55D6A5"
+redColor = "#F07885"
+yellowColor = "#E5B65D"
+
+[theme.light]
+primaryColor = "#2869B5"
+
+# Stronger contrast for white text on the selected navigation button.
+[theme.dark.sidebar]
+primaryColor = "#2869B5"

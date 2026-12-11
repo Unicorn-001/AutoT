@@ -17,7 +17,7 @@ def test_notifications_panel(ui):
     n.project(service.ledger)
     before = service.ledger.all()
     app = AppTest.from_file(APP).run()
-    app.radio[0].set_value('Paper Trading').run()
+    app.button(key='nav:Paper Trading').click().run()
     assert not app.exception
     assert any('Disabled' in c.value and 'CONSOLE' in c.value for c in app.caption)
     assert any('Pending notifications: 1' in m.value for m in app.markdown)
