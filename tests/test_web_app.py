@@ -387,3 +387,39 @@ def test_index_total_failure_is_clear_and_private(monkeypatch):
     assert "Scan failed" in app.error[0].value
     assert "sensitive-provider-marker" not in app.error[0].value
     assert "scan" not in app.session_state
+
+
+@pytest.mark.parametrize("status,phase", [("RUNNING", "analysing"), ("SUCCESS", "ranking")])
+def test_research_navigation_preserves_scan_status_and_results(monkeypatch, status, phase):
+    from autot import daily_scanner
+    from autot.market_data.market_data_manager import MarketDataManager
+    calls = []
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Research navigation must not launch scans or download market data")
+    monkeypatch.setattr(daily_scanner, "launch", forbidden)
+    monkeypatch.setattr(MarketDataManager, "get_batch_stock_data", forbidden)
+    monkeypatch.setattr(MarketDataManager, "get_stock_data", forbidden)
+    run = {"status": status, "phase": phase, "trigger_type": "MANUAL", "universe": "sp500",
+           "requested_at": "2026-01-01T00:00:00+00:00", "symbols_total": 2, "symbols_analyzed": 1,
+           "symbols_failed": 0, "completed_at": "2026-01-01T00:05:00+00:00"}
+    def read_status():
+        calls.append(True)
+        return {"last_run": run}
+    monkeypatch.setattr(daily_scanner, "read_status", read_status)
+    from autot.application import scan_display, paper_display, scan_store
+    monkeypatch.setattr(scan_store.ScanStore, "latest", lambda self: None)
+    monkeypatch.setattr(scan_display, "render_scan_results", lambda saved: None)
+    monkeypatch.setattr(paper_display, "render_opportunity_actions", lambda saved: None)
+    at = AppTest.from_file(APP).run()
+    assert at.radio[0].options == ["Scanner", "Paper Trading", "Broker / eToro Demo", "Real Trade Journal",
+                                  "Settings", "System Health / Status", "Research Laboratory"]
+    saved = {"sentinel": "existing scan"}
+    at.session_state["scan"] = saved
+    for workspace in ("Research Laboratory", "Scanner", "Research Laboratory", "Scanner"):
+        before = len(calls)
+        at.radio[0].set_value(workspace).run()
+        assert not at.exception
+        assert len(calls) > before
+        assert at.session_state["scan"] == saved
+        assert at.status[0].label == ("Scan: Analyzing symbols" if status == "RUNNING" else "Scan: Completed")
+        assert any(button.label == "Run Scan" for button in at.button) == (workspace == "Scanner")

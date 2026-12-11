@@ -38,7 +38,7 @@ def main():
     active = store.load()
     if store.warning:
         st.warning(store.warning)
-    workspace = st.radio("Workspace", ["Scanner", "Paper Trading", "Broker / eToro Demo", "Real Trade Journal", "Settings", "System Health / Status"], horizontal=True)
+    workspace = st.radio("Workspace", ["Scanner", "Paper Trading", "Broker / eToro Demo", "Real Trade Journal", "Settings", "System Health / Status", "Research Laboratory"], horizontal=True)
     if workspace == 'Broker / eToro Demo':
         from autot.application.broker_display import render_broker
         render_broker()
@@ -48,6 +48,10 @@ def main():
         render_system_health()
         return
     render_scan_status()
+    if workspace == "Research Laboratory":
+        from autot.application.signal_intelligence_display import render_signal_intelligence
+        render_signal_intelligence()
+        return
     if workspace == "Real Trade Journal":
         render_real_trade_journal()
         return
