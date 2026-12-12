@@ -71,7 +71,7 @@ def render_research():
 
 
 def render_home():
-    heading('Home', 'Review saved scans, paper activity and research. Use Scanner to start a new scan.')
+    heading('Trading Overview', 'Your saved opportunities, paper activity and research.')
     st.button('Refresh dashboard', key='home_refresh')
     health = mapping(read_saved(snapshot, 'System health'))
     scanner, paper = mapping(health.get('scanner')), mapping(health.get('paper'))
@@ -83,6 +83,7 @@ def render_home():
     saved = mapping(persisted)
     st.subheader('Latest saved results')
     st.caption('Saved results can predate the latest run. This summary refreshes when you refresh or return Home.')
+    metrics(saved_scan_summary(saved))
     if not saved:
         empty_state('No saved scan results available.', 'Open Scanner to choose a universe and run a scan.')
     else:
@@ -90,22 +91,26 @@ def render_home():
         st.text(f"Saved market: {shown(metadata.get('country') or metadata.get('market') or settings.get('market'))}")
         st.text(f"Saved universe: {shown(metadata.get('index_name') or settings.get('universe'))}")
         st.caption(f"Saved results completed: {timestamp(saved.get('completed_at'))}")
-        st.text(f"Saved configuration: period {shown(settings.get('period'))} · interval {shown(settings.get('interval'))} · top {shown(settings.get('top_n'))}")
-        profile = mapping(mapping(saved.get('settings_state')).get('profile'))
-        st.text(f"Saved profile: {shown(profile.get('profile_name'))} · version {shown(profile.get('profile_version'))}")
-        st.caption(f"Saved configuration hash: {shown(profile.get('configuration_hash'))}")
+        with st.expander("Saved configuration details"):
+            st.text(f"Saved configuration: period {shown(settings.get('period'))} · interval {shown(settings.get('interval'))} · top {shown(settings.get('top_n'))}")
+            profile = mapping(mapping(saved.get('settings_state')).get('profile'))
+            st.text(f"Saved profile: {shown(profile.get('profile_name'))} · version {shown(profile.get('profile_version'))}")
+            st.caption(f"Saved configuration hash: {shown(profile.get('configuration_hash'))}")
         for warning in metadata.get('warnings', []) if isinstance(metadata.get('warnings'), list) else []:
             st.warning(shown(warning))
         if metadata.get('stale'):
             st.warning('Saved universe used stale constituent data.')
         advanced_information('Saved scanner configuration and source metadata',
                              {'settings': settings, 'universe_metadata': metadata, 'profile': profile})
-    metrics(saved_scan_summary(saved))
-    st.subheader('Opportunity preview')
+    st.subheader('Latest opportunities')
     opportunities = mapping(saved.get('outputs')).get('trade_opportunities')
-    if opportunities is not None and not isinstance(opportunities, list):
+    if not isinstance(opportunities, list) or not all(
+        isinstance(row, dict) for row in opportunities
+    ):
         st.warning('Saved opportunity data unavailable.')
-    opportunity_summary(opportunities if isinstance(opportunities, list) else [])
+        st.caption('Unavailable does not mean zero trading opportunities.')
+    else:
+        opportunity_summary(opportunities)
     shortcut('Scanner')
 
     st.subheader('Paper activity and automation')
@@ -117,7 +122,14 @@ def render_home():
         configured = service.get('configured')
         status_indicator(label, 'Unavailable' if service.get('unavailable') else service.get('health'), service.get('reason'))
         st.caption(f"Configured: {'Enabled' if configured is True else 'Disabled' if configured is False else 'Unavailable'} · Process: {shown(service.get('process_status'))}")
-        if service.get('health') in ('ATTENTION', 'STOPPED', 'HEALTHY_WITH_HOLDS'):
+        needs_review = service.get('health') in (
+            'ATTENTION', 'STOPPED', 'HEALTHY_WITH_HOLDS'
+        )
+        intentionally_disabled = (
+            configured is False
+            and service.get('health') == 'STOPPED'
+        )
+        if needs_review and not intentionally_disabled:
             st.warning(f'{label} needs review. Open System Health / Status for details.')
     st.caption(f"Health observed: {timestamp(health.get('checked_at'))}. Enabled settings do not prove a service is running.")
     if health.get('settings_warning'):

@@ -1,5 +1,6 @@
 """Small presentation helpers; no service calls or trading calculations."""
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 import math
 
 import streamlit as st
@@ -61,18 +62,70 @@ def advanced_information(label, value):
         st.json(value)
 
 
+def display_price(value):
+    """Format summary prices without modifying saved values."""
+    if value is None or isinstance(value, bool):
+        return UNAVAILABLE
+
+    try:
+        price = Decimal(str(value))
+
+        if not price.is_finite() or price <= 0:
+            return UNAVAILABLE
+
+        if price < Decimal("0.01"):
+            return format(price.normalize(), "f")
+
+        return f"{price:,.2f}"
+
+    except (InvalidOperation, ValueError, TypeError):
+        return UNAVAILABLE
+
+
 def opportunity_summary(rows, limit=5):
     st.caption('Historical saved reference prices in scanner quote units, not live quotes. '
                'Original saved ordering; trade quality is a score, not a probability of success.')
     if not rows:
         empty_state('No saved opportunities to preview.', 'Open Scanner for full results and evidence.')
         return
-    st.dataframe([{
-        'Symbol': shown(mapping(row).get('symbol')),
-        'Signal': shown(mapping(row).get('signal')),
-        'Historical reference price': shown(mapping(row).get('entry_price')),
-        'Saved stop': shown(mapping(row).get('stop_loss')),
-        'Saved target': shown(mapping(row).get('take_profit')),
-        'Trade quality score': shown(mapping(row).get('trade_quality_score')),
-    } for row in rows[:limit]], hide_index=True, width='stretch')
+    for row in rows[:limit]:
+        row = mapping(row)
+
+        with st.container(border=True):
+            left, right = st.columns(2)
+
+            left.markdown(
+                f"**{shown(row.get('symbol'))}**"
+                if isinstance(row.get('symbol'), str)
+                and row['symbol'].replace('.', '').replace('-', '').isalnum()
+                else "Unavailable symbol"
+            )
+
+            side = row.get('signal')
+
+            right.text(
+                side if side in ('BUY', 'SELL')
+                else 'Unavailable signal'
+            )
+
+            metrics([
+                ('Reference', display_price(row.get('entry_price'))),
+                ('Stop loss', display_price(row.get('stop_loss'))),
+                ('Target', display_price(row.get('take_profit'))),
+            ])
+
+            st.caption(
+                "Trade quality score: "
+                + shown(row.get('trade_quality_score'))
+            )
+
+    with st.expander('Opportunity details table'):
+        st.dataframe([{
+            'Symbol': shown(mapping(row).get('symbol')),
+            'Signal': shown(mapping(row).get('signal')),
+            'Historical reference price': shown(mapping(row).get('entry_price')),
+            'Saved stop': shown(mapping(row).get('stop_loss')),
+            'Saved target': shown(mapping(row).get('take_profit')),
+            'Trade quality score': shown(mapping(row).get('trade_quality_score')),
+        } for row in rows[:limit]], hide_index=True, width='stretch')
     st.caption(f'Showing {min(limit, len(rows))} of {len(rows)} saved opportunities.')
