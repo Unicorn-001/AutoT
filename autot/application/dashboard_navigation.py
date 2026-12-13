@@ -24,8 +24,9 @@ def shortcut(workspace, *, prefix='home'):
 
 
 def render_navigation():
-    # Detach submitted values from widget cleanup when their workspace is absent.
-    # File uploads and unsubmitted browser-side form edits cannot be retained here.
+    # Detach scanner values from widget cleanup when their workspace is absent.
+    # Non-form widget edits reach the server without requiring a scan.
+    # File uploads remain transient.
     for key in SCANNER_KEYS:
         if key in st.session_state:
             st.session_state[key] = st.session_state[key]

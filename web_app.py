@@ -65,19 +65,21 @@ def main():
         render_paper_dashboard()
         return
 
-    st.header("Scanner")
-    st.caption("Submitted inputs are kept across navigation. Submit form edits before leaving; reattach CSV uploads when returning.")
+    st.header("Market Scanner")
+    st.caption("Discover trading opportunities across your selected market.")
+    st.caption("Committed field edits are retained across workspace navigation. Reattach CSV uploads when returning.")
     source = st.selectbox("Universe mode", ["Market Index", "Upload CSV"], key="universe_mode")
     definition = None
     benchmark_symbol = "SPY"
     if source == "Market Index":
-        country = st.selectbox("Market", COUNTRIES, index=list(COUNTRIES).index(active.settings.scanner.country), key="market")
+        market_column, index_column = st.columns(2)
+        country = market_column.selectbox("Market", COUNTRIES, index=list(COUNTRIES).index(active.settings.scanner.country), key="market")
         choices = [d.index_id for d in indices_for_country(country)]
         selected_index = normalize_country_index_selection(
             country, st.session_state.get('scanner_index', active.settings.scanner.index))
         if 'scanner_index' in st.session_state and st.session_state['scanner_index'] != selected_index:
             st.session_state['scanner_index'] = selected_index
-        index_id = st.selectbox(
+        index_id = index_column.selectbox(
             "Index", choices, index=choices.index(selected_index),
             format_func=lambda value: INDICES[value].index_name, key="scanner_index",
         )
@@ -88,17 +90,49 @@ def main():
             "Benchmark", ["SPY", "^FTSE", "^NSEI"], key="custom_benchmark",
             help="Choose the benchmark for your custom universe. Supply Yahoo-compatible tickers in the CSV.",
         )
-    with st.form("scan_settings"):
-        uploaded = None
-        if source == "Upload CSV":
-            uploaded = st.file_uploader(
-                "Universe CSV", type=["csv"], max_upload_size=1,
-                help="UTF-8 CSV with a symbol column; up to 1 MB and 10,000 symbols. Processed in memory.",
-            )
-        period = st.text_input("Backtest period", value=active.settings.scanner.history_period, key="scanner_period")
-        interval = st.text_input("Interval", value=active.settings.scanner.interval, key="scanner_interval")
-        top_n = st.number_input("Number of top stocks", min_value=1, value=active.settings.scanner.top_ranked_count, step=1, key="scanner_top_n")
-        submitted = st.form_submit_button("Run Scan")
+    uploaded = None
+    if source == "Upload CSV":
+        uploaded = st.file_uploader(
+            "Universe CSV", type=["csv"], max_upload_size=1,
+            help="UTF-8 CSV with a symbol column; up to 1 MB and 10,000 symbols. Processed in memory.",
+        )
+
+    with st.expander("Advanced scan settings"):
+        first, second, third = st.columns(3)
+
+        period = first.text_input(
+            "Backtest period",
+            value=active.settings.scanner.history_period,
+            key="scanner_period",
+            help="Amount of historical data requested, for example 1y or 2y.",
+        )
+
+        interval = second.text_input(
+            "Interval",
+            value=active.settings.scanner.interval,
+            key="scanner_interval",
+            help="Time represented by each price bar, for example 1d or 1wk.",
+        )
+
+        top_n = third.number_input(
+            "Number of top stocks",
+            min_value=1,
+            value=active.settings.scanner.top_ranked_count,
+            step=1,
+            key="scanner_top_n",
+        )
+
+    st.caption(
+        f"Scan configuration: {period} history · "
+        f"{interval} interval · Top {top_n} stocks"
+    )
+
+    submitted = st.button(
+        "Run Scan",
+        key="scanner_run",
+        type="primary",
+        width="stretch",
+    )
 
     if submitted:
         if store.warning:
