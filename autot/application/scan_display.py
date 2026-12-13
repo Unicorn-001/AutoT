@@ -91,18 +91,21 @@ def opportunity_table(rows):
     }).reindex(columns=OPPORTUNITY_COLUMNS)
 
 
-def qualification_explanation(row):
+def qualification_explanation(row, threshold=70):
+    from autot.application.stock_analysis_display import number
     details = []
-    if row.get("market_regime") is not None:
+    if isinstance(row.get("market_regime"), str) and row["market_regime"].strip():
         details.append(str(row["market_regime"]).replace("_", " ").capitalize())
     for field, label in (("confidence", "confidence"), ("agreement", "agreement")):
-        if row.get(field) is not None:
-            details.append(f"{row[field]:.2f}% {label}")
-    if row.get("risk_reward_ratio") is not None:
-        details.append(f"risk/reward {row['risk_reward_ratio']:.2f}")
-    if row.get("trade_quality_score") is not None:
-        details.append(f"trade quality {row['trade_quality_score']:.2f} (minimum 70)")
-    return f"{row['symbol']} — {row['signal']}: " + (", ".join(details) or "No additional calculated details available") + "."
+        if number(row.get(field)) is not None and number(row[field]) >= 0:
+            details.append(f"{number(row[field]):.2f}% {label}")
+    if number(row.get("risk_reward_ratio")) is not None and number(row["risk_reward_ratio"]) >= 0:
+        details.append(f"risk/reward {number(row['risk_reward_ratio']):.2f}")
+    if number(row.get("trade_quality_score")) is not None and number(row["trade_quality_score"]) >= 0:
+        minimum = number(threshold)
+        suffix = f" (minimum {minimum.normalize():f})" if minimum is not None else " (minimum unavailable)"
+        details.append(f"trade quality {number(row['trade_quality_score']):.2f}" + suffix)
+    return f"{shown(row.get('symbol'))} — {shown(row.get('signal'))}: " + (", ".join(details) or "No additional calculated details available") + "."
 
 
 def display_score(value):
@@ -202,8 +205,10 @@ def render_scan_results(saved):
             st.dataframe(pd.DataFrame(diagnostics.get("failures", []), columns=["symbol", "reason"]), hide_index=True)
 
     st.subheader("Trade Opportunities")
-    threshold = settings.get("quality_threshold", 70)
-    st.caption(f"BUY / SELL results with trade quality ≥ {threshold:g}, ordered by opportunity score.")
+    from autot.application.stock_analysis_display import qualification_threshold, render_stock_analysis
+    threshold = qualification_threshold(saved)
+    threshold_label = f"{threshold:g}" if threshold is not None else "Unavailable"
+    st.caption(f"BUY / SELL results with trade quality ≥ {threshold_label}, ordered by opportunity score.")
     from autot.settings.models import SettingsState
     limit = (SettingsState.model_validate(saved['settings_state']).settings.scanner.top_trade_opportunity_count
              if saved.get('settings_state') else None)
@@ -219,8 +224,7 @@ def render_scan_results(saved):
             f"{len(scan['trade_opportunities'])} qualified opportunities."
         )
 
-        for row in displayed_opportunities:
-            render_opportunity_card(row)
+        render_stock_analysis(saved, displayed_opportunities)
 
         with st.expander("Detailed opportunity table"):
             st.dataframe(
@@ -230,11 +234,15 @@ def render_scan_results(saved):
 
         with st.expander("Why this qualified", expanded=False):
             for row in displayed_opportunities:
-                st.write(qualification_explanation(row))
+                st.write(qualification_explanation(row, threshold))
 
         from autot.application.market_context_display import render_market_context
-        for index, row in enumerate(displayed_opportunities):
-            render_market_context(saved, index, row)
+        with st.expander("Market and sector context"):
+            for index, row in enumerate(displayed_opportunities):
+                if row.get("signal") in ("BUY", "SELL") and row.get("symbol"):
+                    render_market_context(saved, index, row)
+                else:
+                    st.info("Market context unavailable: saved symbol or trade direction is invalid.")
     else:
         st.info("No actionable BUY or SELL opportunities in this scan.")
 

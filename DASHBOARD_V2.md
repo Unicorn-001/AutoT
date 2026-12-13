@@ -166,3 +166,112 @@ No commit or merge is part of this task. See final delivery for regression resul
 * No manual desktop/mobile browser visual review was performed. Responsive
   behaviour uses native Streamlit sidebar, columns and stretch-width controls.
 * No commits, merges, engine edits or modifications to other worktrees.
+
+## Phase 2C — Individual Stock Analysis
+
+Starting checkpoint: `49e892b` on `feature/dashboard-v2`; independently verified
+baseline of 1,970 tests. This phase changes Scanner presentation only.
+
+The opportunity list now uses one native selector and one overview card, preserving
+saved order and the saved `top_trade_opportunity_count` limit. Confidence and
+agreement accompany the original symbol, signal, quality, reference, stop, target
+and saved risk/reward. Counts still describe displayed versus total opportunities.
+The detailed opportunity table, all qualification explanations, diagnostics, top
+ranked results and full ranked results remain available without altered values.
+
+`stock_analysis_display.py` projects saved rows only. A native Vega-Lite chart
+places three labelled points on a quantitative price axis. BUY requires
+stop < reference < target; SELL requires target < reference < stop. Display-only
+Decimal arithmetic calculates `(level - reference) / reference * 100`; the UI
+shows absolute distance, above/below direction and signed percentage change.
+Risk/reward is always the original saved value, never reconstructed from rounded
+prices. Missing, boolean, malformed, non-positive, non-finite, equal or wrongly
+ordered levels suppress the chart and percentage output. Values that overflow,
+underflow or lose ordering when converted to the chart's float representation
+also suppress geometry. Raw evidence remains accessible. No candle chart is
+invented from these three levels.
+
+“Understand this opportunity” groups the saved qualification explanation,
+strategy signals/features, trend/volume/support/resistance/relative-strength
+values, sizing/vote evidence and historical backtest summary. Missing sections
+say unavailable. Strategy signals are distinguished from raw indicator readings;
+saved backtest results are not portrayed as performance of the proposed trade.
+“Advanced evidence” exposes the complete original opportunity and saved scan,
+universe, settings and profile identity. Summary price/score rounding never flows
+back into saved data or execution.
+
+Qualification explanations use the saved scan quality threshold first, then the
+saved monitoring configuration, and only then the legacy scanner minimum of 70.
+An explicitly malformed saved threshold remains unavailable. No current settings
+are substituted and no opportunities are requalified, sorted or removed.
+
+The durable `stock_analysis_selection` session entry stores a snapshot fingerprint
+and original displayed index. The selector widget key includes that fingerprint,
+which covers the run/timestamp, saved configuration, universe and displayed rows.
+Navigation can clean up its widget without losing the durable selection. Replaced,
+reordered or changed snapshots reset selection, including legacy scans with no run
+ID. Neither scanner draft keys nor the global two-second status fragment changed.
+
+### Deliberately retained workflow locations
+
+The original market-context, broad-market and sector renderers remain together
+under “Market and sector context”, still keyed by original run and opportunity
+index. All displayed opportunities' panels remain accessible there, with their
+existing explicit fetch/assessment actions and JSON exports. This avoids changing
+context widget lifecycle or hiding another opportunity's saved assessment on
+selection. The single-stock summary points to that section; it does not duplicate
+assessments or fetch new observations. Invalid symbol/direction gets an explicit
+unavailable message rather than an assessment control.
+
+Paper-trade controls remain in “Paper trade a daily opportunity”, after scan
+results. They intentionally remain independent of the analysis selector: an
+existing draft continues to review its original stock. Eligibility, quote units,
+admission, preview, acknowledgement, confirmation, rejection and duplicate checks
+are unchanged. The original paper controls continue to list all opportunities as
+before, independently of the presentation limit.
+
+### Limitations and acceptance
+
+Standard saved scan rows have no candle history or raw RSI/MACD readings. This
+phase does not download or reconstruct them. Context may be absent, or may reflect
+an assessment made after the signal; original timestamp/freshness labels remain.
+Opening the view can retain existing context-store schema initialization, but
+cannot launch a scan, fetch a quote, assess context, trade, execute research or
+save/activate settings without an existing explicit user action. Native collapsed
+expanders still execute their rendering code in Streamlit; they are visual
+disclosure, not a lazy-loading boundary.
+
+No new strategy-level performance query or paper-service call is added to stock
+analysis. General strategy analysis remains in its existing paper workspace.
+Native chart geometry uses floating-point positions; exact source strings remain
+in tooltips and advanced evidence, and only percentages are display calculations.
+Percentage labels use two decimal places. Manual desktop/mobile and dark/light
+browser appearance has not been verified by the automated Streamlit tests.
+
+Manual acceptance: launch `python -m streamlit run web_app.py` with
+`AUTOT_DATA_DIR` pointing at an isolated runtime containing saved sample scans.
+Open Scanner, select BUY and SELL opportunities, check level order and distances,
+open supporting/raw evidence, and inspect both ranked tables. Change selection,
+navigate Home → Settings → Scanner, and confirm selection and scanner inputs
+persist. Replace the saved scan and confirm selection resets. Inspect the retained
+context panels/downloads and paper review; selecting analysis alone must create
+nothing. With an active scan, confirm there is one independently updating global
+status component. Repeat at desktop/mobile widths and in dark/light themes.
+
+### Phase 2C verification results
+
+* Added **46** offline regression cases; no existing tests or assertions changed.
+* Targeted UI/context/settings/paper/risk suites: **843 passed, 0 failed,
+  0 skipped**, exit **0** (38.44 seconds).
+* Full `python -m pytest tests/ -q --tb=short`: **2,016 passed, 0 failed,
+  0 skipped**, exit **0** (50.42 seconds), using the requested AutoT venv.
+* Initial targeted run: 58 passed / 3 failed due to `70.0` versus `70` threshold
+  text. Presentation was corrected; all subsequent affected tests passed.
+* Protected-source diff against `35075d1`: empty. Status fragment and entry point
+  unchanged from `49e892b`. Whitespace checks passed, including new files.
+* Final SHA-256 manifest: all 878 runtime files unchanged, including 862 files
+  under `data_storage/signal_intelligence`. One comparison during the running
+  suite failed; its differing paths were not captured. Two post-suite comparisons
+  matched completely. A pre-existing Streamlit process was running; the transient
+  discrepancy cannot be attributed from the available evidence.
+* No commits, pushes, merges, changes to other worktrees, or manual browser review.
