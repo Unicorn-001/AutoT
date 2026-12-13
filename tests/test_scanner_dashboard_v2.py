@@ -40,3 +40,21 @@ def test_unsubmitted_scanner_inputs_survive_navigation(monkeypatch):
     assert app.number_input(key="scanner_top_n").value == 12
 
     assert not ScanStore().runs()
+
+
+@pytest.mark.parametrize("value, expected", [
+    (83.33333, "83.33"),
+    (70.65, "70.65"),
+    (2, "2.00"),
+    (0, "0.00"),
+    (None, "Unavailable"),
+    (float("nan"), "Unavailable"),
+    (float("inf"), "Unavailable"),
+    (-1, "Unavailable"),
+    (True, "Unavailable"),
+    ("invalid", "Unavailable"),
+])
+def test_display_score(value, expected):
+    from autot.application.scan_display import display_score
+
+    assert display_score(value) == expected

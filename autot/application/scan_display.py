@@ -6,6 +6,12 @@ import sqlite3
 import pandas as pd
 import streamlit as st
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+
+from autot.application.dashboard_components import (
+    display_price,
+    shown,
+)
 
 
 @st.fragment(run_every="2s")
@@ -99,6 +105,66 @@ def qualification_explanation(row):
     return f"{row['symbol']} — {row['signal']}: " + (", ".join(details) or "No additional calculated details available") + "."
 
 
+def display_score(value):
+    """Format a saved numeric value without changing it."""
+    if value is None or isinstance(value, bool):
+        return "Unavailable"
+
+    try:
+        number = Decimal(str(value))
+
+        if not number.is_finite() or number < 0:
+            return "Unavailable"
+
+        return f"{number:.2f}"
+
+    except (InvalidOperation, ValueError, TypeError):
+        return "Unavailable"
+
+
+def render_opportunity_card(row):
+    """Read-only summary of an existing qualified opportunity."""
+
+    with st.container(border=True):
+        symbol_col, signal_col, quality_col = st.columns(3)
+
+        symbol_col.caption("Stock")
+        symbol_col.text(shown(row.get("symbol")))
+
+        signal_col.caption("Signal")
+        side = row.get("signal")
+
+        if side == "BUY":
+            signal_col.markdown(":green[**BUY**]")
+        elif side == "SELL":
+            signal_col.markdown(":red[**SELL**]")
+        else:
+            signal_col.text("Unavailable")
+
+        quality_col.caption("Trade quality score")
+        quality_col.text(
+            display_score(row.get("trade_quality_score"))
+        )
+
+        for column, (label, field) in zip(
+            st.columns(3),
+            [
+                ("Reference price", "entry_price"),
+                ("Stop loss", "stop_loss"),
+                ("Target", "take_profit"),
+            ],
+        ):
+            column.caption(label)
+            column.text(display_price(row.get(field)))
+
+        ratio = display_score(row.get("risk_reward_ratio"))
+
+        st.caption(
+            "Risk/reward ratio: " + ratio
+            + " | Historical saved prices, not live quotes."
+        )
+
+
 def render_scan_results(saved):
     scan, settings = saved["outputs"], saved["settings"]
     diagnostics = saved.get("diagnostics", {})
@@ -143,10 +209,29 @@ def render_scan_results(saved):
              if saved.get('settings_state') else None)
     displayed_opportunities = scan['trade_opportunities'][:limit]
     if scan["trade_opportunities"]:
-        st.dataframe(opportunity_table(displayed_opportunities), hide_index=True)
-        with st.expander("Why this qualified", expanded=True):
+        st.caption(
+            "Historical saved reference prices in scanner quote units. "
+            "Trade quality is a score, not a probability of success."
+        )
+
+        st.caption(
+            f"Showing {len(displayed_opportunities)} of "
+            f"{len(scan['trade_opportunities'])} qualified opportunities."
+        )
+
+        for row in displayed_opportunities:
+            render_opportunity_card(row)
+
+        with st.expander("Detailed opportunity table"):
+            st.dataframe(
+                opportunity_table(displayed_opportunities),
+                hide_index=True,
+            )
+
+        with st.expander("Why this qualified", expanded=False):
             for row in displayed_opportunities:
                 st.write(qualification_explanation(row))
+
         from autot.application.market_context_display import render_market_context
         for index, row in enumerate(displayed_opportunities):
             render_market_context(saved, index, row)
