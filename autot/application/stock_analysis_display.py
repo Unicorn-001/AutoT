@@ -57,22 +57,131 @@ def trade_levels(row):
     return dict(levels=ordered, stop_change=stop_change, target_change=target_change)
 
 
+def format_distance(value, *, signed=False):
+    """Preserve meaningful small percentage distances."""
+    magnitude = value.copy_abs()
+    prefix = "+" if signed else ""
+
+    if magnitude == 0 or magnitude >= Decimal("0.01"):
+        return format(value, prefix + ".2f") + "%"
+
+    if magnitude >= Decimal("0.000001"):
+        for places in range(3, 9):
+            rendered = format(value, prefix + f".{places}f")
+            if Decimal(rendered) != 0:
+                return rendered + "%"
+
+    return format(value, prefix + ".2E") + "%"
+
+
 def trade_chart(levels):
-    """A shared quantitative price axis makes spacing reflect the saved levels."""
-    points = [{'level': label, 'price': float(price), 'saved_price': str(price)}
-              for label, price in levels['levels']]
+    """Compact, direction-aware historical price-level chart."""
+    reference = next(
+        price for label, price in levels["levels"]
+        if label == "Reference"
+    )
+
+    points = [
+        {
+            "level": label,
+            "price": float(price),
+            "saved_price": str(price),
+            "reference": float(reference),
+        }
+        for label, price in levels["levels"]
+    ]
+
+    palette = {
+        "Stop loss": "#C74A58",
+        "Reference": "#78889D",
+        "Target": "#218763",
+    }
+
+    color_encoding = {
+        "field": "level",
+        "type": "nominal",
+        "scale": {
+            "domain": list(palette),
+            "range": list(palette.values()),
+        },
+        "legend": None,
+    }
+
+    layers = [
+        {
+            "transform": [
+                {"filter": "datum.level != 'Reference'"}
+            ],
+            "mark": {
+                "type": "rule",
+                "strokeWidth": 8,
+                "opacity": 0.75,
+                "strokeCap": "round",
+            },
+            "encoding": {
+                "x2": {"field": "reference"},
+                "color": color_encoding,
+            },
+        },
+        {
+            "mark": {
+                "type": "point",
+                "filled": True,
+                "size": 120,
+                "opacity": 1,
+            },
+            "encoding": {
+                "color": color_encoding,
+                "tooltip": [
+                    {"field": "level"},
+                    {
+                        "field": "saved_price",
+                        "title": "Saved price",
+                    },
+                ],
+            },
+        },
+    ]
+
+    # Separate label heights prevent labels from overlapping
+    # when saved price levels are very close together.
+    for index, (label, _) in enumerate(levels["levels"]):
+        layers.append({
+            "transform": [
+                {"filter": {"field": "level", "equal": label}}
+            ],
+            "mark": {
+                "type": "text",
+                "fontSize": 14,
+                "fontWeight": "bold",
+                "color": palette[label],
+                "baseline": "middle",
+            },
+            "encoding": {
+                "text": {"field": "level"},
+                "y": {"value": 15 + index * 22},
+            },
+        })
+
     return {
-        'height': 100,
-        'data': {'values': points},
-        'encoding': {'x': {'field': 'price', 'type': 'quantitative',
-                           'scale': {'zero': False}, 'title': 'Historical price (scanner quote units)'},
-                     'y': {'value': 45}},
-        'layer': [
-            {'mark': {'type': 'line', 'color': '#888888'}},
-            {'mark': {'type': 'point', 'filled': True, 'size': 90},
-             'encoding': {'tooltip': [{'field': 'level'}, {'field': 'saved_price', 'title': 'Saved price'}]}},
-            {'mark': {'type': 'text', 'dy': -18}, 'encoding': {'text': {'field': 'level'}}},
-        ],
+        "height": 110,
+        "data": {"values": points},
+        "encoding": {
+            "x": {
+                "field": "price",
+                "type": "quantitative",
+                "scale": {
+                    "zero": False,
+                    "padding": 48,
+                },
+                "axis": None,
+            },
+            "y": {"value": 85},
+        },
+        "layer": layers,
+        "config": {
+            "view": {"stroke": None},
+        },
     }
 
 
@@ -111,8 +220,7 @@ def render_stock_analysis(saved, rows):
     profile = mapping(mapping(saved.get('settings_state')).get('profile'))
     st.caption(f"Saved scan: {timestamp(saved.get('completed_at'))} · Market: {shown(metadata.get('country') or metadata.get('market'))} · "
                f"Universe: {shown(metadata.get('index_name') or settings.get('universe'))}")
-    st.caption(f"Saved profile: {shown(profile.get('profile_name'))} · Version: {shown(profile.get('profile_version'))} · "
-               f"Configuration: {shown(profile.get('configuration_hash'))}")
+    st.caption(f"Saved profile: {shown(profile.get('profile_name'))} · Version: {shown(profile.get('profile_version'))}")
     render_opportunity_card(row)
     for column, (label, field) in zip(st.columns(2), [('Confidence', 'confidence'), ('Agreement', 'agreement')]):
         value = display_score(row.get(field))
@@ -129,7 +237,10 @@ def render_stock_analysis(saved, rows):
         st.text('Lower to higher price: ' + ' < '.join(label for label, _ in levels['levels']))
         for label, field in [('Stop', 'stop_change'), ('Target', 'target_change')]:
             change = levels[field]
-            st.text(f'{label} distance: {abs(change):.2f}% · {"below" if change < 0 else "above"} reference ({change:+.2f}%)')
+            distance = format_distance(change.copy_abs())
+            movement = format_distance(change, signed=True)
+            direction = "below" if change < 0 else "above"
+            st.text(f'{label} distance: {distance} · {direction} reference ({movement})')
     st.caption('Proposed historical price levels, not guaranteed execution or exit prices. '
                'A saved signal does not establish actionability at the current market price.')
 

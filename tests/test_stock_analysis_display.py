@@ -340,3 +340,122 @@ def test_no_opportunities_retains_ranked_evidence_without_selector():
     assert not app.exception and not app.selectbox
     assert len(app.dataframe) == 2
     assert any('No actionable BUY or SELL' in i.value for i in app.info)
+
+
+# Phase 2D.1 — Presentation regression contracts.
+
+@pytest.mark.parametrize("value,signed,expected", [
+    ("2", False, "2.00%"),
+    ("4", True, "+4.00%"),
+    ("-2", True, "-2.00%"),
+    ("0", False, "0.00%"),
+    ("0.01", False, "0.01%"),
+    ("0.001", False, "0.001%"),
+    ("-0.001", True, "-0.001%"),
+    ("0.0001", True, "+0.0001%"),
+    ("0.000001", False, "0.000001%"),
+    ("0.00000001", True, "+1.00E-8%"),
+    ("-0.00000001", True, "-1.00E-8%"),
+])
+def test_adaptive_distance_formatting(value, signed, expected):
+    from autot.application.stock_analysis_display import format_distance
+
+    assert format_distance(
+        Decimal(value), signed=signed
+    ) == expected
+
+
+@pytest.mark.parametrize("side", ["BUY", "SELL"])
+def test_trade_chart_semantic_colours_and_geometry(side):
+    original = row(side)
+    before = deepcopy(original)
+
+    levels = trade_levels(original)
+    spec = trade_chart(levels)
+
+    assert original == before
+
+    points = spec["data"]["values"]
+
+    assert [p["price"] for p in points] == sorted(
+        p["price"] for p in points
+    )
+
+    assert spec["encoding"]["x"]["axis"] is None
+
+    assert spec["encoding"]["x"]["scale"]["zero"] is False
+
+    colour = spec["layer"][1]["encoding"]["color"]
+
+    palette = dict(zip(
+        colour["scale"]["domain"],
+        colour["scale"]["range"],
+    ))
+
+    assert palette == {
+        "Stop loss": "#C74A58",
+        "Reference": "#78889D",
+        "Target": "#218763",
+    }
+
+    assert colour["legend"] is None
+
+    assert len(set(palette.values())) == 3
+
+    reference = float(Decimal(original["entry_price"]))
+
+    assert all(
+        point["reference"] == reference
+        for point in points
+    )
+
+    assert [p["saved_price"] for p in points] == [
+        str(price) for _, price in levels["levels"]
+    ]
+
+    labels = spec["layer"][2:]
+
+    assert len(labels) == 3
+
+    assert len({
+        layer["encoding"]["y"]["value"]
+        for layer in labels
+    }) == 3
+
+
+def test_configuration_hash_retained_in_advanced_evidence():
+    saved = snapshot()
+
+    saved["settings_state"] = {
+        "profile": {
+            "profile_name": "Test profile",
+            "profile_version": 1,
+            "configuration_hash": "test-config-hash-123",
+        }
+    }
+
+    # Test the presentation independently of scanner
+    # settings validation.
+    def render(saved):
+        from autot.application.stock_analysis_display import (
+            render_stock_analysis,
+        )
+        render_stock_analysis(
+            saved, saved["outputs"]["trade_opportunities"]
+        )
+
+    app = AppTest.from_function(
+        render, args=(saved,)
+    ).run()
+
+    assert not app.exception
+
+    assert not any(
+        "test-config-hash-123" in c.value
+        for c in app.caption
+    )
+
+    assert any(
+        "test-config-hash-123" in j.value
+        for j in app.json
+    )
