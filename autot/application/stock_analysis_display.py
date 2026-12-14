@@ -193,11 +193,10 @@ def analysis_identity(saved, rows):
 
 
 def evidence(row, fields):
-    values = {field: row[field] for field in fields if field in row and row[field] is not None}
-    if values:
-        st.json(values)
-    else:
-        st.caption('Unavailable — this evidence was not saved.')
+    from autot.application.technical_evidence_display import (
+        render_technical_evidence,
+    )
+    render_technical_evidence(row, fields)
 
 
 def render_stock_analysis(saved, rows):
@@ -313,6 +312,20 @@ def render_stock_analysis(saved, rows):
     st.caption('Proposed historical price levels, not guaranteed execution or exit prices. '
                'A saved signal does not establish actionability at the current market price.')
 
+    raw_evidence_groups = []
+
+    def show_evidence(record, fields):
+        evidence(record, fields)
+
+        values = {
+            field: record[field]
+            for field in fields
+            if field in record and record[field] is not None
+        }
+
+        if values:
+            raw_evidence_groups.append(values)
+
     with st.expander('Understand this opportunity'):
         st.markdown('**Why this stock qualified**')
         st.write(qualification_explanation(row, qualification_threshold(saved)))
@@ -322,10 +335,10 @@ def render_stock_analysis(saved, rows):
         else:
             st.text('Saved decision reason: ' + str(row['decision_reason']))
         st.markdown('**Technical analysis — saved strategy signals**')
-        evidence(row, ('ema_rsi_signal', 'macd_signal', 'bollinger_signal', 'breakout_signal', 'supertrend_signal', 'strategy_features'))
+        show_evidence(row, ('ema_rsi_signal', 'macd_signal', 'bollinger_signal', 'breakout_signal', 'supertrend_signal', 'strategy_features'))
         st.caption('Strategy signals are not raw indicator readings. Candle history and raw RSI/MACD readings are unavailable in standard saved scan rows.')
         st.markdown('**Trend and momentum**')
-        evidence(row, ('market_regime', 'trend_strength_score', 'trend_strength_label', 'volume_ratio',
+        show_evidence(row, ('market_regime', 'trend_strength_score', 'trend_strength_label', 'volume_ratio',
                        'volume_strength_score', 'volume_strength_label', 'volume_confirmed', 'nearest_support',
                        'nearest_resistance', 'distance_to_support_percent', 'distance_to_resistance_percent',
                        'support_resistance_score', 'support_resistance_label', 'breakout_confirmation_score',
@@ -334,15 +347,20 @@ def render_stock_analysis(saved, rows):
         st.markdown('**Market, broad-market and sector context**')
         st.caption('Open “Market and sector context” below for the existing saved assessments, exports and explicit assessment controls, labelled by stock.')
         st.markdown('**Risk information and conflicting indicators**')
-        evidence(row, ('risk_reward_ratio', 'quantity', 'position_value', 'max_loss', 'buy_votes', 'sell_votes',
+        show_evidence(row, ('risk_reward_ratio', 'quantity', 'position_value', 'max_loss', 'buy_votes', 'sell_votes',
                        'hold_votes', 'buy_score', 'sell_score', 'hold_score'))
         st.caption('Votes show recorded agreement and disagreement; missing votes are not HOLD. '
                    'Saved sizing is analysis evidence, not a current admission decision. Paper review applies its existing risk and quote-unit checks.')
         st.markdown('**Historical strategy evidence**')
-        evidence(row, ('score', 'profit_loss', 'return_percent', 'max_drawdown', 'win_rate', 'total_trades'))
+        show_evidence(row, ('score', 'profit_loss', 'return_percent', 'max_drawdown', 'win_rate', 'total_trades'))
         st.caption('Saved backtest summary only; not a forecast or measured performance of this proposed trade. '
                    'No new stock-specific or general strategy performance is inferred.')
     with st.expander('Advanced evidence — original saved opportunity'):
+        st.markdown('**Complete original saved opportunity**')
         st.json(row)
+        st.markdown('**Original supporting evidence groups**')
+        for group in raw_evidence_groups:
+            st.json(group, expanded=False)
+        st.markdown('**Saved scan and configuration evidence**')
         st.json({key: saved.get(key) for key in ('scan_run_id', 'completed_at', 'settings', 'universe_metadata', 'settings_state')})
     st.caption('Paper trade review remains in “Paper trade a daily opportunity” below, with its original eligibility and explicit confirmation controls.')
