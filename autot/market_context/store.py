@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import sqlite3
+from autot.runtime_coordination import coordinated
 
 from autot.runtime import data_dir
 from autot.market_context.assessment import assess
@@ -17,6 +18,7 @@ def with_quote_defaults(record):
 
 
 class MarketContextStore:
+    @coordinated
     def __init__(self, path=None):
         self.path = Path(path) if path else data_dir() / 'market_context' / 'market_context.sqlite3'
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -24,6 +26,7 @@ class MarketContextStore:
             db.execute('CREATE TABLE IF NOT EXISTS assessments (assessment_id TEXT PRIMARY KEY, scanner_run_id TEXT, opportunity_id TEXT, payload TEXT NOT NULL)')
             db.execute('CREATE INDEX IF NOT EXISTS assessment_opportunity ON assessments(scanner_run_id, opportunity_id)')
 
+    @coordinated
     def save(self, assessment):
         with sqlite3.connect(self.path) as db:
             db.execute('INSERT INTO assessments VALUES (?,?,?,?)',
@@ -31,6 +34,7 @@ class MarketContextStore:
                         json.dumps(assessment, allow_nan=False)))
         return assessment
 
+    @coordinated
     def history(self, run_id, opportunity_id):
         with sqlite3.connect(self.path) as db:
             return [with_quote_defaults(json.loads(row[0])) for row in db.execute(

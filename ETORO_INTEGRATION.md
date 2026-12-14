@@ -1,3 +1,10 @@
+> Corrective Runtime Data Protection V2 safety restriction: application-level broker
+> opening and closing are blocked until a separate reconciliation and audited
+> authorization milestone. Legacy adoption records identity only; it does not unlock
+> execution. The historical demo contract described below remains tested with fake
+> transports and a mocked authorization boundary. See
+> [current identity and recovery procedures](ops/RUNTIME_DATA_PROTECTION_V2.md).
+
 # eToro market data and Demo Trading V1
 
 **Real-money trading is not enabled in V1.** Configuration accepts only `demo`; the transport uses a fixed eToro host and permits only market-data and explicitly demo trading paths. Manual confirmation is required for each opening or closing intent. There is no scheduled broker execution, WebSocket trading callback, or unattended order loop.
@@ -180,3 +187,13 @@ venv/bin/python -m pytest -q
 `tests/test_etoro.py` disables real requests by default and injects fake transports. Coverage includes headers, UUID uniqueness, redaction, retry/timeouts, symbol ambiguity, exact precision, side selection, demo enforcement, manual confirmation, intent-before-HTTP persistence, restart/idempotency, broker rejections, risk/context rejection, reconciliation, closing, shadow comparison and missing/configured credential UI states.
 
 Validation after the diagnostic-security correction: **104 focused eToro tests passed** (`tests/test_etoro.py`); **1,484 full-suite tests passed**. Security regression coverage includes both synthetic keys, direct and control-character echoes, Unicode nonprintable characters, truncation, overlapping keys, generic fallback, transport exceptions, UI errors, persisted rejection reasons, and useful non-sensitive diagnostics. Existing closing and order safety regressions remain in place. These results are for offline mocked validation, not a credentialed broker certification. `git diff --check` is clean. No commit was created.
+
+## Restored environments
+
+Runtime Data Protection V2 preserves the entire execution journal and installs a durable
+execution quarantine on every restore, including V1 backups without broker history.
+Opening and closing are blocked at service, adapter and execution-route transport
+boundaries. Per-order reconciliation cannot clear the quarantine; no unlock command
+is provided. See [recovery requirements](ops/RUNTIME_DATA_PROTECTION_V2.md#restoration-and-broker-recovery).
+Never replay uncertain submissions, delete recovery markers, or use older code to bypass
+these protections. Restoration does not contact eToro or authorize any order.

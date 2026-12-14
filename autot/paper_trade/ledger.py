@@ -5,6 +5,7 @@ Transactions protect confirmations/reservations; revision checks protect workers
 from overwriting concurrent monitor/manual actions. Money is JSON decimal text.
 """
 
+from autot.runtime_coordination import coordinated_context
 from contextlib import contextmanager
 import json
 import logging
@@ -92,6 +93,7 @@ class Ledger:
                 raise sqlite3.IntegrityError("Paper ledger foreign key check failed.")
 
     @contextmanager
+    @coordinated_context
     def connection(self):
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row

@@ -1,3 +1,6 @@
+> For V2 backup inventory, server migration and broker quarantine, see
+> [Runtime data protection V2](ops/RUNTIME_DATA_PROTECTION_V2.md).
+
 > For current durable paper/scanner services and inactive Linux templates, see
 > [Continuous operation and recovery](ops/README.md). The Web V1 storage limitations
 > below are historical and do not describe the newer SQLite paper ledger.

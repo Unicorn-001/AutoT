@@ -14,6 +14,7 @@ from autot.broker.etoro.market import Resolver, EtoroQuoteProvider
 from autot.broker.etoro.broker import EtoroDemoBroker, ORDERS
 from autot.broker.demo_service import DemoService, compare
 from autot.broker.execution_store import ExecutionStore
+from tests.broker_fixtures import legacy_journal
 from tests.test_settings_paper import environment
 from tests.test_fill_time_risk import prepare
 
@@ -23,6 +24,16 @@ def no_network(monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError('No real eToro HTTP in automated tests')
     monkeypatch.setattr(requests.Session, 'request', forbidden)
+
+
+@pytest.fixture(autouse=True)
+def authorized_contract_boundary(monkeypatch):
+    """Isolate pre-existing broker contract tests from the separately tested gate.
+
+    No live authorization API exists in this milestone. The real guard is tested
+    without this patch in test_broker_identity and test_runtime_protection_v2.
+    """
+    monkeypatch.setattr(Client, 'require_execution', lambda self, **kwargs: None)
 
 
 def response(body=None, status=200, headers=None):
@@ -42,6 +53,7 @@ class Queue:
 
 
 def client(session, **kwargs):
+    legacy_journal()
     return Client(Config('fake-app-secret', 'fake-user-secret'), session=session, **kwargs)
 
 
@@ -426,6 +438,7 @@ def test_ui_missing_credentials(monkeypatch):
 
 
 def test_ui_configured_no_auto_network_or_secret_display(monkeypatch):
+    legacy_journal()
     monkeypatch.setenv('ETORO_API_KEY', 'fake-app-secret')
     monkeypatch.setenv('ETORO_USER_KEY', 'fake-user-secret')
     app = AppTest.from_function(app_body).run()

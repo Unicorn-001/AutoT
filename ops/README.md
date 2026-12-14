@@ -99,7 +99,9 @@ change trading logic, initialize missing stores, or contact providers.
 
 ### Inventory and consistency
 
-All five databases are **required** by format version 1:
+The five databases below remain **required** in V1 and V2. New sets use V2; see
+[Runtime data protection V2](RUNTIME_DATA_PROTECTION_V2.md) for the full inventory,
+quiescent-mode limits, credential checks and broker recovery quarantine:
 
 | Path under AUTOT_DATA_DIR | Durable contents | SQLite mode observed |
 | --- | --- | --- |
@@ -122,15 +124,26 @@ Each database has its own consistent snapshot, **not one simultaneous cross-data
 transaction**. For an exact quiet application checkpoint, stop all writers first.
 Backup attempts time out after approximately 120 seconds per database under contention.
 
-Existing CSV/JSON files beneath `config/`, `watchlists/`, `manual_trading/`, and
-`processed/` (including historical exports and legacy portfolio/open-journal state)
-are included as supplemental critical files. Their inventory and hashes are compared
-before/after capture; detected edits abort the whole set. Legacy nontransactional
-writers must be stopped for a guaranteed coherent multi-file capture. Some old portfolio
-helpers still default to checkout-relative `data_storage/processed`, regardless of
-AUTOT_DATA_DIR. These paths and custom external databases/universe files must be
-separately inventoried/backed up if used outside the selected root; they are not relocated
-or silently merged into the runtime backup.
+Corrective V2 defaults to denying all broker execution, including unadopted and adopted
+legacy runtimes. Client bindings are pinned to explicit paths and local identities; deleting
+a restore marker or changing the environment does not grant permission. The explicit
+`adopt-broker-identity` command records blocked provenance only. Full account reconciliation
+and audited authorization are a separate milestone. See the V2 guide before adoption.
+
+V2 also includes existing broad-market and sector assessments and the broker execution
+journal. Missing optional stores are explicitly represented. Unknown databases fail
+backup; unknown ordinary files are listed and excluded. Only the named legacy CSV/JSON
+files in `autot/runtime_inventory.py` are included; arbitrary files under those folders
+are not copied. V1 backups retain their original broader supplemental-file verification
+policy. Legacy nontransactional writers must be stopped for a coherent multi-file capture.
+Custom external databases/universe files and old portfolio helpers targeting a different
+checkout-relative `data_storage/processed` require separate inventory and protection.
+
+`backup --quiescent` acquires a shared-writer barrier exclusively, service locks and SQLite
+write reservations for the capture duration. It refuses legacy CSV/JSON files because their
+writers cannot reliably be excluded. It never stops services. The current production
+layout therefore requires a manually stopped-writer backup using the default mode; see
+the V2 guide before making any consistency claim.
 
 Excluded: `cache/` market data, `yfinance_cache/` (including cookies), `universe_cache/`,
 logs, diagnostic reports, OS metadata, old `audit_checkpoint_backups/`, lock files,
@@ -187,8 +200,8 @@ or persist a fresh verification timestamp; retain its CLI/journald result for au
    writers cannot reliably be excluded by existing worker locks alone. Restore refuses
    paths overlapping current AUTOT_DATA_DIR or the source backup, as well as destinations
    with held monitor/update/notifications/scan/scheduler/submission locks.
-3. Restore verifies the source, stages files, verifies the staged copy, flushes and
-   publishes it, and reports every restored path. The source set is left unchanged.
+3. Restore verifies the source, stages files, verifies the staged copy, creates a fresh
+   broker recovery quarantine, flushes and publishes it, and reports every restored path. The source set is left unchanged.
    Run a restore rehearsal before relying on a backup; validate counts/history offline.
 4. For actual cutover, stop the UI, paper monitor, scheduler, notification worker, manual
    scanner children and legacy scripts; prevent service restart. Keep the old data root
@@ -198,7 +211,11 @@ or persist a fresh verification timestamp; retain its CLI/journald result for au
    Review pending/open trades, scanner runs, saved settings and journal history. Restored
    heartbeats/PIDs are historical evidence only. Provider catch-up remains subject to
    available history and existing recovery rules. No backup tool invents missing fills.
-6. Start services only after review; inspect System Health and recovery logs. Delivery
+6. Broker execution remains blocked at service/adapter/transport boundaries. V1 backups
+   do not contain broker execution history. No broker unlock is supplied: account-wide
+   reconciliation and a separately reviewed authorization procedure are required. Never
+   delete the marker or use an older application to bypass quarantine.
+7. Start paper/scanner/notification services only after review; inspect System Health and recovery logs. Delivery
    is at-least-once: restoring old outbox state may resend previously delivered messages.
    Verify the next scheduled backup and retain the previous root until recovery is accepted.
 

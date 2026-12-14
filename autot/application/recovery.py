@@ -18,11 +18,25 @@ def diagnostics(*, now=None, integrity=False):
     definitions = {
         'paper': ('paper_trading/ledger.sqlite3', {'trades', 'paper_update_runs', 'paper_monitor_status'}),
         'scanner': ('scanner/scans.sqlite3', {'scan_runs', 'scanner_status'}),
+        'broker': ('broker/executions.sqlite3', {'executions', 'execution_events'}),
+        'market_context': ('market_context/market_context.sqlite3', {'assessments'}),
         'settings': ('settings/settings.sqlite3', {'revisions'}),
         'real_journal': ('real_trade_journal/real_trade_journal.sqlite3', {'real_trades'}),
         'broad_market_context': ('broad_market_context/assessments.sqlite3', {'assessments'}),
         'sector_context': ('sector_context/assessments.sqlite3', {'assessments'}),
     }
+    from autot.runtime_inventory import inventory
+    from autot.broker.recovery import recovery_state
+    result['runtime_inventory'] = inventory(root)
+    result['broker_recovery'] = recovery_state(root)
+    unknown = [r['path'] for r in result['runtime_inventory'] if r['classification'] == 'unclassified']
+    if unknown:
+        result['warnings'].append('Unclassified runtime files: ' + ', '.join(unknown))
+    for row in result['runtime_inventory']:
+        if row['state'] in {'unsafe', 'unexpected_loss'} or (row['classification'] == 'unclassified' and row['kind'] == 'sqlite'):
+            result['errors'].append('Unsafe or unclassified runtime store: ' + row['path'])
+    if result['broker_recovery'].startswith('BLOCKED_'):
+        result['warnings'].append('Broker execution disabled: ' + result['broker_recovery'])
     runs = []
     for name, (relative, required) in definitions.items():
         path = root / relative
@@ -34,8 +48,8 @@ def diagnostics(*, now=None, integrity=False):
                 result['locks'][kind] = dict(path=str(lock_path(path, kind)), held=held,
                     file_exists=lock_path(path, kind).exists())
             if not path.exists():
-                if name in ('broad_market_context', 'sector_context'):
-                    record['state'] = 'NOT_CREATED'
+                if name in ('broad_market_context', 'sector_context', 'broker'):
+                    record['state'] = ('MISSING_HISTORY' if name == 'broker' and result['broker_recovery'] in {'BLOCKED_RESTORED_ENVIRONMENT', 'BLOCKED_MISSING_HISTORY'} else 'NOT_CREATED')
                     continue
                 result['warnings'].append(f'{name} database missing: verify data root or first startup.')
                 continue

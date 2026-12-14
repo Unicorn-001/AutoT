@@ -11,21 +11,38 @@ from autot.application.system_health import snapshot
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=('status', 'check', 'validate', 'backup',
-        'list-backups', 'verify-backup', 'restore', 'prune-backups'))
+        'list-backups', 'verify-backup', 'restore', 'prune-backups', 'adopt-broker-identity'))
     parser.add_argument('backup_path', nargs='?')
     parser.add_argument('--output', help='Backup repository (default AUTOT_BACKUP_DIR or sibling of data directory)')
     parser.add_argument('--destination', help='New restore directory; must not already exist')
     parser.add_argument('--keep', type=int, default=14)
     parser.add_argument('--days', type=int, default=30)
+    parser.add_argument('--quiescent', action='store_true', help='Exclude SQLite writers; refuses uncoordinated legacy supplemental files')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--service', choices=('web', 'paper', 'scanner', 'notifications'), default='web')
+    parser.add_argument('--journal', help='Explicit existing journal path for blocked identity adoption')
+    parser.add_argument('--paper-ledger', help='Explicit existing paper ledger path for blocked identity adoption')
+    parser.add_argument('--broker-account-id', help='Optional public account identifier; recorded as unverified, never a credential or authorization')
+    parser.add_argument('--operator', help='Operator identity recorded in the adoption audit')
+    parser.add_argument('--confirm-adoption', action='store_true', help='Record legacy identity without authorizing execution')
     args = parser.parse_args(argv)
+    if args.command == 'adopt-broker-identity':
+        from autot.broker.identity import ExecutionBinding, adopt_legacy
+        import sqlite3
+        try:
+            result = adopt_legacy(ExecutionBinding.capture(journal=args.journal, paper=args.paper_ledger, account_id=args.broker_account_id),
+                                  operator=args.operator, confirmed=args.confirm_adoption)
+            print(json.dumps(result, indent=2))
+            return 0
+        except (OSError, ValueError, sqlite3.Error):
+            print(json.dumps({'error': 'Legacy identity adoption refused; evidence must be intact, canonical and not previously adopted/restored. No execution authorization was granted.'}))
+            return 1
     if args.command in ('backup', 'list-backups', 'verify-backup', 'restore', 'prune-backups'):
         from autot import backup
         import sqlite3
         try:
             if args.command == 'backup':
-                result = backup.create_backup(args.output)
+                result = backup.create_backup(args.output, quiescent=args.quiescent)
             elif args.command == 'list-backups':
                 result = backup.list_backups(args.output, verify=True)
             elif args.command == 'prune-backups':

@@ -1,4 +1,5 @@
 """Durable research jobs, results and notification outbox, separate from paper capital."""
+from autot.runtime_coordination import coordinated_context
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
@@ -38,6 +39,7 @@ class ScanStore:
             initialize_outbox(db)
 
     @contextmanager
+    @coordinated_context
     def connection(self):
         db = sqlite3.connect(self.path, timeout=30)
         db.row_factory = sqlite3.Row

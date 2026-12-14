@@ -1,4 +1,5 @@
 """Atomic append-only settings revisions and profiles in a separate SQLite store."""
+from autot.runtime_coordination import coordinated_context
 from contextlib import contextmanager
 import json
 from pathlib import Path
@@ -78,6 +79,7 @@ class SettingsStore:
             db.close()
 
     @contextmanager
+    @coordinated_context
     def _write(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self.path, timeout=10)

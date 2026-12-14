@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import sqlite3
+from autot.runtime_coordination import coordinated
 
 from autot.runtime import data_dir
 from autot.broad_market_context.store import BroadMarketStore, link_outcomes as broad_link_outcomes
@@ -11,6 +12,7 @@ from autot.sector_context.service import collect
 
 
 class SectorStore(BroadMarketStore):
+    @coordinated
     def __init__(self, path=None):
         super().__init__(path or data_dir() / 'sector_context' / 'assessments.sqlite3')
         with sqlite3.connect(self.path) as db:

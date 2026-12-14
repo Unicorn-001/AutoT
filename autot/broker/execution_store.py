@@ -1,6 +1,7 @@
 """Separate broker journal. Intent is durable before network submission."""
 import json
-from contextlib import contextmanager
+from autot.runtime_coordination import coordinated_context, coordinated
+from contextlib import contextmanager, closing
 from pathlib import Path
 import sqlite3
 from autot.runtime import data_dir
@@ -11,22 +12,25 @@ def encode(value):
 
 
 class ExecutionStore:
+    @coordinated
     def __init__(self, path=None):
-        self.path = Path(path) if path else data_dir() / 'broker' / 'executions.sqlite3'
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connect() as db:
-            db.executescript('''
-                CREATE TABLE IF NOT EXISTS executions (
-                    intent_key TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE,
-                    paper_trade_id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS execution_events (
-                    event_id INTEGER PRIMARY KEY, intent_key TEXT NOT NULL,
-                    recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, payload TEXT NOT NULL);
-            ''')
+        from .identity import canonical
+        from .etoro.client import BrokerError
+        self.path = canonical(Path(path) if path else data_dir() / 'broker' / 'executions.sqlite3')
+        if not self.path.is_file():
+            raise BrokerError('Broker recovery quarantine: journal missing; explicit history recovery is required. No empty journal was created.')
+        with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if not {'executions', 'execution_events'} <= tables:
+                raise ValueError('Broker journal schema missing; recover execution history before initialization.')
 
     @contextmanager
+    @coordinated_context
     def connect(self):
-        db = sqlite3.connect(self.path, timeout=15)
+        from .identity import canonical
+        canonical(self.path)
+        # mode=rw never creates a missing journal, even for an existing store object.
+        db = sqlite3.connect(self.path.as_uri() + '?mode=rw', uri=True, timeout=15)
         try:
             with db:
                 yield db

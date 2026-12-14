@@ -1,5 +1,5 @@
 """Versioned local backup sets. No store constructors or trading mutations."""
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, ExitStack
 from datetime import datetime, timezone, timedelta
 import fcntl
 import hashlib
@@ -15,19 +15,11 @@ import uuid
 
 from autot.runtime import data_dir, project_path, PROJECT_ROOT
 
+from autot.runtime_inventory import DATABASES, OPTIONAL_DATABASES, FILES, BROKER, EXCLUDED_DATABASES, inventory
+from autot.runtime_coordination import runtime_lock
+
 FORMAT = 'autot-backup'
-VERSION = 1
-DATABASES = {
-    'paper_trading/ledger.sqlite3': {'trades', 'paper_trade_events', 'notification_outbox'},
-    'scanner/scans.sqlite3': {'scan_runs', 'scanner_status', 'notification_outbox'},
-    'market_context/market_context.sqlite3': {'assessments'},
-    'real_trade_journal/real_trade_journal.sqlite3': {'real_trades'},
-    'settings/settings.sqlite3': {'revisions', 'profiles', 'changes'},
-}
-OPTIONAL_DATABASES = {
-    'broad_market_context/assessments.sqlite3': {'assessments'},
-    'sector_context/assessments.sqlite3': {'assessments'},
-}
+VERSION = 2
 FILE_ROOTS = {'config', 'watchlists', 'manual_trading', 'processed'}
 EXCLUDED = ['cache/', 'yfinance_cache/', 'universe_cache/', 'scanner/worker.log',
             '*.lock', 'SQLite WAL/SHM/journal sidecars', 'prior backup sets', 'diagnostic reports']
@@ -56,7 +48,7 @@ def readonly(path, *, immutable=False):
                            ('&immutable=1' if immutable else ''), uri=True, timeout=5)
 
 
-def sqlite_metadata(path, relative):
+def sqlite_metadata(path, relative, *, version=1):
     with closing(readonly(path, immutable=True)) as db:
         if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise BackupError(f'Integrity check failed: {relative}')
@@ -64,7 +56,10 @@ def sqlite_metadata(path, relative):
             raise BackupError(f'Foreign key check failed: {relative}')
         schema = db.execute('SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name').fetchall()
         tables = {r[1] for r in schema if r[0] == 'table'}
-        if not (DATABASES | OPTIONAL_DATABASES)[relative] <= tables:
+        required = (DATABASES | OPTIONAL_DATABASES)[relative]
+        if version == 2 and relative == 'paper_trading/ledger.sqlite3':
+            required = required | {'paper_trade_holds', 'paper_hold_events', 'notification_checkpoint', 'paper_monitor_status', 'paper_update_runs'}
+        if not required <= tables:
             raise BackupError(f'Missing critical tables: {relative}')
         return dict(user_version=db.execute('PRAGMA user_version').fetchone()[0],
                     schema_version=db.execute('PRAGMA schema_version').fetchone()[0],
@@ -72,14 +67,60 @@ def sqlite_metadata(path, relative):
 
 
 def supplemental(root):
-    return sorted(p.relative_to(root).as_posix() for name in FILE_ROOTS
-                  for p in (root / name).rglob('*')
-                  if p.is_file() and p.suffix.lower() in {'.csv', '.json'})
+    return sorted(r for r in FILES if (root / r).exists() or (root / r).is_symlink())
+
+
+def reject_credentials(path):
+    """Scan staged bytes only; report locations, never matched values or rows."""
+    import re
+    sensitive = re.compile(
+        rb'(?i)(?:["\']?(?:ETORO_)?(?:api[_-]?key|user[_-]?key|token|access_token|refresh_token|password|secret|x-api-key|x-user-key)["\']?\s*[:=,]|'
+        rb'authorization["\']?\s*[:=]\s*["\']?(?:Bearer|Basic) |'
+        rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY)')
+    known = [v.encode() for k, v in os.environ.items() if v and len(v) >= 8 and
+             any(word in k.upper() for word in ('API_KEY', 'USER_KEY', 'TOKEN', 'PASSWORD', 'SECRET'))]
+    overlap = max(1024, max(map(len, known), default=0))
+    tail = b''
+    with path.open('rb') as stream:
+        while chunk := stream.read(1024 * 1024):
+            raw = tail + chunk
+            if sensitive.search(raw) or any(value in raw for value in known):
+                raise BackupError('Possible credentials in critical store; backup refused (values withheld). Review source securely; no source data was changed.')
+            tail = raw[-overlap:]
+
+
+
+@contextmanager
+def snapshot_barrier(source, databases, extras, quiescent):
+    if not quiescent:
+        yield
+        return
+    from autot.paper_trade.locking import database_lock, MonitorAlreadyRunning
+    if any(r not in {'broker/initialized.json', 'broker/recovery.json', 'runtime_identity.json', 'broker/identity.json'} for r in extras):
+        raise BackupError('Quiescent mode cannot exclude legacy CSV/JSON writers. Use online mode after stopping all legacy writers; no quiescent claim will be made.')
+    try:
+        with ExitStack() as stack:
+            stack.enter_context(runtime_lock(exclusive=True))
+            for relative, kinds in {
+                'paper_trading/ledger.sqlite3': ('monitor', 'update', 'notifications'),
+                'scanner/scans.sqlite3': ('scan', 'scheduler', 'submission', 'notifications'),
+            }.items():
+                for kind in kinds:
+                    stack.enter_context(database_lock(source / relative, kind, blocking=False))
+            # Also exclude non-cooperating SQLite writers without changing records.
+            # Retain all reservations until every snapshot has completed.
+            for relative in sorted(databases):
+                db = stack.enter_context(closing(sqlite3.connect(
+                    (source / relative).as_uri() + '?mode=rw', uri=True, timeout=0)))
+                db.execute('BEGIN IMMEDIATE')
+            yield
+    except (BlockingIOError, MonitorAlreadyRunning, sqlite3.OperationalError) as error:
+        raise BackupError('Quiescent backup unavailable: a writer/service is active or a database cannot be reserved.') from error
 
 
 def safe_file(root, relative):
     path = root / relative
-    if any(p.is_symlink() for p in [path, *path.parents] if p != root.parent):
+    if any(p.is_symlink() for p in [path, *path.parents]):
         raise BackupError(f'Symlinks are not supported: {path}')
     if not path.is_file() or not path.resolve().is_relative_to(root.resolve()):
         raise BackupError(f'Missing or unsafe file: {relative}')
@@ -107,7 +148,7 @@ def repository_lock(root):
         yield
 
 
-def create_backup(output=None):
+def create_backup(output=None, *, quiescent=False):
     source = data_dir().resolve()
     output = backup_directory(output)
     if output.is_relative_to(source) or source.is_relative_to(output):
@@ -115,7 +156,18 @@ def create_backup(output=None):
     databases = {**DATABASES, **{r: t for r, t in OPTIONAL_DATABASES.items() if (source / r).exists() or (source / r).is_symlink()}}
     for relative in databases:
         safe_file(source, relative)
-    with repository_lock(output):
+    discovered = inventory(source)
+    if any(r['state'] == 'unsafe' for r in discovered):
+        raise BackupError('Unsafe symlink in runtime inventory')
+    if any(r['state'] == 'unexpected_loss' for r in discovered):
+        raise BackupError('Missing previously initialized broker journal; restore history before backing up')
+    # Unknown files are listed but never copied. Unknown databases invalidate a
+    # completeness claim, including SQLite files with nonstandard extensions.
+    for row in discovered:
+        if row['kind'] == 'sqlite' and row['path'] not in DATABASES | OPTIONAL_DATABASES and row['path'] not in EXCLUDED_DATABASES:
+            raise BackupError('Unclassified database: ' + row['path'])
+    extras = supplemental(source)
+    with repository_lock(output), snapshot_barrier(source, databases, extras, quiescent):
         with tempfile.TemporaryDirectory(prefix='.partial-', dir=output) as temporary:
             stage = Path(temporary)
             started = utcnow()
@@ -136,13 +188,15 @@ def create_backup(output=None):
                         entry['source_journal_mode'] = src.execute('PRAGMA journal_mode').fetchone()[0]
                         src.backup(dst, pages=256, progress=progress, sleep=.05)
                         dst.execute('PRAGMA journal_mode=DELETE')
-                    entry.update(sqlite_metadata(target, relative))
+                    entry.update(sqlite_metadata(target, relative, version=VERSION))
                 else:
                     shutil.copyfile(original, target)
                     if digest(target) != extra_hashes[relative]:
                         raise BackupError(f'File changed during backup: {relative}')
                     if target.suffix == '.json':
                         json.loads(target.read_text())
+                target.chmod(0o600)
+                reject_credentials(target)
                 entry.update(sha256=digest(target), size=target.stat().st_size)
                 files.append(entry)
             if extras != supplemental(source) or any(digest(safe_file(source, r)) != h for r, h in extra_hashes.items()):
@@ -154,44 +208,133 @@ def create_backup(output=None):
                                                     stderr=subprocess.DEVNULL, timeout=5))
             except (OSError, subprocess.SubprocessError):
                 commit, dirty = None, None
+            final_inventory = inventory(source)
+            # Ignore transient lock/sidecar churn; critical membership must remain stable.
+            stable = lambda rows: [(r['path'], r['state'], r['kind'], r['classification']) for r in rows if r['classification'] in {'required_critical', 'feature_critical', 'unclassified'}]
+            if stable(discovered) != stable(final_inventory):
+                raise BackupError('Runtime inventory changed during backup')
             manifest = dict(format=FORMAT, version=VERSION, started_at=started.isoformat(),
                             completed_at=utcnow().isoformat(), source_data_dir=str(source),
                             commit=commit, working_tree_dirty=dirty, files=files,
                             required_databases=list(DATABASES), optional_databases=[r for r in databases if r in OPTIONAL_DATABASES], excluded=EXCLUDED,
                             consistency='Per-database SQLite snapshot; no cross-database transaction',
-                            verification='verified at creation')
+                            operational_consistency='quiescent_sqlite' if quiescent else 'online_per_database',
+                            inventory=discovered,
+                            broker_recovery=dict(history_included=BROKER in databases,
+                                missing_state=next(r['state'] for r in discovered if r['path'] == BROKER),
+                                execution_after_restore='BLOCKED; account history reconciliation and reviewed authorization required'),
+                            verification=dict(integrity='passed', foreign_keys='passed', checksums='passed', schema='passed', credential_scan='passed; heuristic, not proof of absence'))
             (stage / 'manifest.json').write_text(json.dumps(manifest, indent=2))
+            (stage / 'manifest.json').chmod(0o600)
+            reject_credentials(stage / 'manifest.json')
+            (stage / 'manifest.sha256').write_text(digest(stage / 'manifest.json') + '\n')
+            (stage / 'manifest.sha256').chmod(0o600)
             verify_backup(stage)
             fsync_tree(stage)
             name = 'autot-' + started.strftime('%Y%m%dT%H%M%S.%fZ-') + uuid.uuid4().hex[:8]
             destination = output / name
             stage.rename(destination)
-            fd = os.open(output, os.O_RDONLY)
             try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
+                fd = os.open(output, os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            except BaseException:
+                destination.rename(stage)
+                raise
     return dict(path=str(destination), manifest=manifest)
 
 
 def read_manifest(path):
+    def unique_fields(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise BackupError('Duplicate manifest field')
+            result[key] = value
+        return result
     path = Path(path)
-    manifest = json.loads(safe_file(path, 'manifest.json').read_text())
-    if not isinstance(manifest, dict) or manifest.get('format') != FORMAT or manifest.get('version') != VERSION:
+    manifest = json.loads(safe_file(path, 'manifest.json').read_text(), object_pairs_hook=unique_fields)
+    if not isinstance(manifest, dict) or manifest.get('format') != FORMAT or type(manifest.get('version')) is not int or manifest.get('version') not in (1, VERSION):
         raise BackupError('Unsupported backup manifest')
+    if manifest['version'] == 2:
+        if safe_file(path, 'manifest.sha256').read_text().strip() != digest(path / 'manifest.json'):
+            raise BackupError('Manifest checksum mismatch')
     for field in ('started_at', 'completed_at'):
         if datetime.fromisoformat(manifest[field]).tzinfo is None:
             raise BackupError('Backup timestamps must include timezone')
+    if datetime.fromisoformat(manifest['completed_at']) < datetime.fromisoformat(manifest['started_at']):
+        raise BackupError('Invalid backup timestamp order')
     if not isinstance(manifest['source_data_dir'], str) or not Path(manifest['source_data_dir']).is_absolute():
         raise BackupError('Invalid source directory')
-    if set(manifest['required_databases']) != set(DATABASES):
+    required = manifest['required_databases']
+    if not isinstance(required, list) or len(required) != len(DATABASES) or set(required) != set(DATABASES):
         raise BackupError('Invalid required database inventory')
     optional = manifest.get('optional_databases', [])
     if not isinstance(optional, list) or any(not isinstance(r, str) for r in optional) or len(set(optional)) != len(optional) or not set(optional) <= set(OPTIONAL_DATABASES):
         raise BackupError('Invalid optional database inventory')
+    if manifest['version'] == 1 and BROKER in optional:
+        raise BackupError('V1 cannot claim broker execution history')
     if not isinstance(manifest['files'], list):
         raise BackupError('Invalid file inventory')
+    if manifest.get('working_tree_dirty') is not None and type(manifest['working_tree_dirty']) is not bool:
+        raise BackupError('Invalid working-tree metadata')
+    for entry in manifest['files']:
+        if not isinstance(entry, dict) or type(entry.get('size')) is not int or entry['size'] < 0:
+            raise BackupError('Invalid file metadata')
+        checksum = entry.get('sha256')
+        if not isinstance(checksum, str) or len(checksum) != 64 or any(c not in '0123456789abcdef' for c in checksum):
+            raise BackupError('Invalid file checksum metadata')
+    if manifest['version'] == 2:
+        validate_v2(manifest)
     return manifest
+
+
+def validate_v2(manifest):
+    rows = manifest['inventory']
+    if not isinstance(rows, list) or not rows or any(not isinstance(r, dict) for r in rows):
+        raise BackupError('Invalid V2 inventory')
+    seen = set()
+    included = set()
+    from autot.runtime_inventory import classify
+    for row in rows:
+        relative = row['path']
+        rel = Path(relative)
+        if not rel.parts or rel.is_absolute() or '..' in rel.parts or rel.as_posix() != relative or relative in seen:
+            raise BackupError('Invalid inventory path')
+        seen.add(relative)
+        if row['classification'] != classify(relative)[0] or not isinstance(row['reason'], str) or not row['reason']:
+            raise BackupError('Invalid inventory classification')
+        if relative in DATABASES | OPTIONAL_DATABASES and row['kind'] != 'sqlite':
+            raise BackupError('Database inventory kind mismatch')
+        if row['kind'] not in {'sqlite', 'file'}:
+            raise BackupError('Invalid inventory kind')
+        if row['kind'] == 'sqlite' and relative not in DATABASES | OPTIONAL_DATABASES and relative not in EXCLUDED_DATABASES:
+            raise BackupError('Unclassified database in backup inventory')
+        allowed_states = {'present', 'missing'} if relative != BROKER else {'present', 'not_initialized_or_unknown', 'restored_without_history'}
+        if row['state'] not in allowed_states:
+            raise BackupError('Unsafe inventory state')
+        expected = row['state'] == 'present' and row['classification'] in {'required_critical', 'feature_critical'}
+        if type(row['included']) is not bool or row['included'] != expected:
+            raise BackupError('Invalid inventory inclusion')
+        if row['included']:
+            included.add(relative)
+    if not (set(DATABASES) | set(OPTIONAL_DATABASES) | (FILES - {'runtime_identity.json', 'broker/identity.json'})) <= seen:
+        raise BackupError('Incomplete runtime inventory')
+    if included != {e['path'] for e in manifest['files']}:
+        raise BackupError('Inventory/file mismatch')
+    if set(manifest['optional_databases']) != included & set(OPTIONAL_DATABASES):
+        raise BackupError('Optional inventory mismatch')
+    broker = manifest['broker_recovery']
+    if broker['history_included'] is not (BROKER in included) or broker['missing_state'] != next(r['state'] for r in rows if r['path'] == BROKER):
+        raise BackupError('Invalid broker recovery inventory')
+    if manifest['operational_consistency'] not in {'online_per_database', 'quiescent_sqlite'}:
+        raise BackupError('Invalid operational consistency')
+    if manifest['operational_consistency'] == 'quiescent_sqlite' and (included & FILES) - {'broker/initialized.json', 'broker/recovery.json', 'runtime_identity.json', 'broker/identity.json'}:
+        raise BackupError('Unsupported quiescent supplemental inventory')
+    if not isinstance(manifest['verification'], dict) or any(manifest['verification'].get(k) != 'passed' for k in ('integrity', 'foreign_keys', 'checksums', 'schema')):
+        raise BackupError('Invalid verification results')
 
 
 def verify_backup(path):
@@ -200,14 +343,16 @@ def verify_backup(path):
     try:
         manifest = read_manifest(path)
         databases = set(DATABASES) | set(manifest.get('optional_databases', []))
-        expected = {'manifest.json'}
+        expected = {'manifest.json'} | ({'manifest.sha256'} if manifest['version'] == 2 else set())
         for entry in manifest['files']:
             relative = entry['path']
             rel = Path(relative)
             if rel.is_absolute() or '..' in rel.parts or rel.as_posix() != relative or relative in expected:
                 raise BackupError(f'Invalid or duplicate manifest path: {relative}')
             is_db = relative in databases
-            if not is_db and (not rel.parts or rel.parts[0] not in FILE_ROOTS or rel.suffix.lower() not in {'.csv', '.json'}):
+            if manifest['version'] == 2 and not is_db and relative not in FILES:
+                raise BackupError('Unrecognized V2 file')
+            if manifest['version'] == 1 and not is_db and (not rel.parts or rel.parts[0] not in FILE_ROOTS or rel.suffix.lower() not in {'.csv', '.json'}):
                 raise BackupError(f'Unrecognized critical file: {relative}')
             if entry['kind'] != ('sqlite' if is_db else 'file') or entry['classification'] != 'critical':
                 raise BackupError(f'Invalid file classification: {relative}')
@@ -215,12 +360,14 @@ def verify_backup(path):
             file = safe_file(path, relative)
             if file.stat().st_size != entry['size'] or digest(file) != entry['sha256']:
                 raise BackupError(f'Checksum/size mismatch: {relative}')
+            reject_credentials(file)
             if is_db:
-                actual = json.loads(json.dumps(sqlite_metadata(file, relative)))
+                actual = json.loads(json.dumps(sqlite_metadata(file, relative, version=manifest['version'])))
                 if any(entry[key] != value for key, value in actual.items()):
                     raise BackupError(f'Schema metadata mismatch: {relative}')
         if not databases <= expected:
             raise BackupError('Missing critical database in manifest')
+        reject_credentials(path / 'manifest.json')
         all_paths = list(path.rglob('*'))
         if any(p.is_symlink() for p in all_paths):
             raise BackupError('Backup contains symlinks')
@@ -243,6 +390,9 @@ def list_backups(output=None, *, verify=False):
         try:
             manifest = verify_backup(path) if verify else read_manifest(path)
             results.append(dict(path=str(path), completed_at=manifest['completed_at'],
+                                version=manifest['version'], broker_history_included=BROKER in manifest.get('optional_databases', []),
+                                operational_consistency=manifest.get('operational_consistency', 'online_per_database'),
+                                broker_execution_after_restore='BLOCKED',
                                 verification='valid' if verify else 'verified at creation; not rechecked'))
         except (OSError, ValueError, KeyError, TypeError) as error:
             results.append(dict(path=str(path), verification='invalid', error=str(error)))
@@ -253,6 +403,8 @@ def restore_backup(path, destination):
     """Restore only to a new directory; never replace any live data or lock inode."""
     from autot.daily_scanner import active
     destination = Path(destination).expanduser().absolute()
+    if any(p.is_symlink() for p in [destination, *destination.parents]):
+        raise BackupError('Unsafe symlink in restore destination')
     live = data_dir().resolve()
     backup_path = Path(path).resolve()
     if destination.resolve().is_relative_to(backup_path) or backup_path.is_relative_to(destination.resolve()):
@@ -261,22 +413,32 @@ def restore_backup(path, destination):
         raise BackupError('Restore destination overlaps live AUTOT_DATA_DIR; choose a separate new directory.')
     for relative, kinds in {
         'paper_trading/ledger.sqlite3': ('monitor', 'update', 'notifications'),
-        'scanner/scans.sqlite3': ('scan', 'scheduler', 'submission'),
+        'scanner/scans.sqlite3': ('scan', 'scheduler', 'submission', 'notifications'),
     }.items():
         if any(active(destination / relative, kind) for kind in kinds):
             raise BackupError('Active service lock at restore destination')
     if destination.exists() or destination.is_symlink():
         raise BackupError('Restore destination already exists; in-place/force restore is not supported.')
     manifest = verify_backup(path)
+    original_root = Path(manifest['source_data_dir']).resolve()
+    if destination.resolve().is_relative_to(original_root) or original_root.is_relative_to(destination.resolve()):
+        raise BackupError('Restore destination overlaps the recorded production source directory')
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.autot-restore-', dir=destination.parent) as temporary:
         stage = Path(temporary)
-        for relative in ['manifest.json', *(e['path'] for e in manifest['files'])]:
+        for relative in ['manifest.json', *(['manifest.sha256'] if manifest['version'] == 2 else []), *(e['path'] for e in manifest['files'])]:
             target = stage / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(safe_file(Path(path), relative), target)
         verify_backup(stage)
+        manifest_hash = digest(stage / 'manifest.json')
         (stage / 'manifest.json').unlink()
+        (stage / 'manifest.sha256').unlink(missing_ok=True)
+        from autot.broker.recovery import write_recovery_marker
+        write_recovery_marker(stage, manifest, manifest_hash)
+        for file in stage.rglob('*'):
+            if file.is_file():
+                file.chmod(0o600)
         fsync_tree(stage)
         # Reserve with mkdir (exclusive); never replace an existing destination.
         destination.mkdir(mode=0o700)
@@ -288,10 +450,12 @@ def restore_backup(path, destination):
             finally:
                 os.close(fd)
         except BaseException:
-            if not any(destination.iterdir()):
+            if not stage.exists() and destination.exists():
+                destination.rename(stage)
+            elif not any(destination.iterdir()):
                 destination.rmdir()
             raise
-    return dict(destination=str(destination), restored=[e['path'] for e in manifest['files']])
+    return dict(destination=str(destination), broker_execution='BLOCKED', services_started=False, restored=[e['path'] for e in manifest['files']])
 
 
 def prune_backups(output=None, *, keep=14, days=30, dry_run=False):

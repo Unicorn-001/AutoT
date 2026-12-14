@@ -1,5 +1,6 @@
 """Documented demo routes only. Transport acceptance never implies execution."""
 from .client import BrokerError
+from autot.runtime_coordination import coordinated_execution
 from autot.utils.financial_validation import decimal_value as D
 
 ORDERS = '/api/v2/trading/execution/demo/orders'
@@ -15,7 +16,9 @@ class EtoroDemoBroker:
     def positions(self):
         return self.account().get('positions', [])
 
+    @coordinated_execution
     def close_position(self, position_id, instrument_id, *, request_id, confirmed):
+        self.client.require_execution()
         if confirmed is not True or self.client.config.mode != 'demo':
             raise BrokerError('Explicit manual DEMO confirmation is required.')
         if any(type(value) is not int or value <= 0 for value in (position_id, instrument_id)):
@@ -55,7 +58,9 @@ class EtoroDemoBroker:
                     settlementType='real', stopLossType='fixed',
                     stopLossRate=float(D(stop, positive=True)), takeProfitRate=float(D(target, positive=True)))
 
+    @coordinated_execution
     def submit(self, payload, *, request_id, confirmed):
+        self.client.require_execution()
         if confirmed is not True or self.client.config.mode != 'demo':
             raise BrokerError('Explicit manual DEMO confirmation is required.')
         if (payload.get('action'), payload.get('transaction'), payload.get('leverage'),

@@ -3,6 +3,7 @@
 Decimals are persisted as strings, timestamps as offset-aware UTC ISO 8601.
 No quantities, FX rates, leverage, fills, or cash P&L are inferred from prices.
 """
+from autot.runtime_coordination import coordinated_context
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -164,6 +165,7 @@ class RealTradeJournal:
                 db.execute('PRAGMA user_version = 2')
 
     @contextmanager
+    @coordinated_context
     def connection(self):
         db = sqlite3.connect(self.path, timeout=30)
         db.row_factory = sqlite3.Row

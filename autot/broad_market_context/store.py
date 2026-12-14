@@ -3,12 +3,14 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import sqlite3
+from autot.runtime_coordination import coordinated
 
 from autot.runtime import data_dir
 from autot.broad_market_context.service import collect, timestamp
 
 
 class BroadMarketStore:
+    @coordinated
     def __init__(self, path=None):
         self.path = Path(path) if path else data_dir() / 'broad_market_context' / 'assessments.sqlite3'
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -17,6 +19,7 @@ class BroadMarketStore:
                        'scanner_run_id TEXT, opportunity_id TEXT, assessed_at TEXT NOT NULL, payload TEXT NOT NULL)')
             db.execute('CREATE INDEX IF NOT EXISTS broad_opportunity ON assessments(scanner_run_id, opportunity_id)')
 
+    @coordinated
     def save(self, assessment):
         with sqlite3.connect(self.path) as db:
             db.execute('INSERT INTO assessments VALUES (?,?,?,?,?)',
@@ -24,6 +27,7 @@ class BroadMarketStore:
                  assessment['assessed_at'], json.dumps(assessment, allow_nan=False)))
         return assessment
 
+    @coordinated
     def history(self, run_id, opportunity_id):
         with sqlite3.connect(self.path) as db:
             return [json.loads(r[0]) for r in db.execute(

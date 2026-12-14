@@ -20,6 +20,8 @@ def test_optional_evidence_backup_restore_and_health(stores,tmp_path):
     assert backup.verify_backup(old)
     assert len(backup.backup_health()['advisory_databases_not_in_latest_backup'])==2
     assert diagnostics()['databases']['sector_context']['state']=='OK'
+    from tests.broker_fixtures import legacy_journal
+    legacy_journal()
     path = backup.create_backup()['path']
     manifest = backup.verify_backup(path)
     assert set(manifest['optional_databases']) == set(backup.OPTIONAL_DATABASES)
@@ -38,6 +40,11 @@ def test_legacy_backup_and_unused_health(stores):
     file = path/'manifest.json'
     manifest = json.loads(file.read_text())
     manifest.pop('optional_databases')
+    manifest['version'] = 1
+    for key in ('inventory', 'broker_recovery', 'operational_consistency'):
+        manifest.pop(key)
+    manifest['verification'] = 'verified at creation'
+    (path / 'manifest.sha256').unlink()
     file.write_text(json.dumps(manifest))
     assert backup.verify_backup(path)
     health = diagnostics()

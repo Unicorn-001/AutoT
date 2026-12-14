@@ -9,6 +9,7 @@ import time
 from uuid import uuid4
 
 import requests
+from autot.runtime_coordination import coordinated_request
 
 
 class BrokerError(ValueError):
@@ -26,6 +27,7 @@ class Config:
     mode: str = 'demo'
     timeout: float = 10
     retries: int = 2
+    account_id: str | None = None
 
     def __post_init__(self):
         if self.mode != 'demo':
@@ -51,10 +53,26 @@ class Config:
 
 
 class Client:
-    def __init__(self, config=None, *, session=None, sleep=time.sleep):
+    def __init__(self, config=None, *, session=None, sleep=time.sleep, execution_binding=None):
         self.config = config or Config.from_env()
         self.session = session or requests.Session()
         self.sleep = sleep
+        from autot.broker.identity import ExecutionBinding
+        self._bound_config = self.config
+        self.execution_binding = execution_binding or ExecutionBinding.capture(
+            mode=self.config.mode, account_id=self.config.account_id)
+
+    def require_execution(self, *, journal=None, paper=None):
+        from pathlib import Path
+        from autot.broker.identity import ExecutionBinding
+        from autot.broker.recovery import require_execution_allowed
+        binding = self.execution_binding
+        if (not isinstance(binding, ExecutionBinding) or self.config != self._bound_config
+                or binding.mode != self.config.mode or binding.account_id != self.config.account_id
+                or (journal is not None and Path(journal).absolute() != binding.journal)
+                or (paper is not None and Path(paper).absolute() != binding.paper)):
+            raise BrokerError('Broker recovery quarantine: execution binding changed or mismatched')
+        require_execution_allowed(binding)
 
     def clean(self, value):
         """Redact even a malicious echoed credential before persistence/display."""
@@ -108,6 +126,7 @@ class Client:
         # configured key. Prefer the operation/status-only diagnostic if unsure.
         return '' if any(key in detail for key in secrets) else detail
 
+    @coordinated_request
     def request(self, method, path, *, params=None, payload=None, request_id=None):
         if self.config.mode != 'demo' or not self.config.configured:
             raise BrokerError('Demo credentials are required.')
@@ -117,6 +136,8 @@ class Client:
         if not allowed or any(x in path for x in ('..', '?', '#', '%', '\\')):
             raise BrokerError('Endpoint is disabled in demo V1.')
         mutation = '/execution/' in path
+        if mutation:
+            self.require_execution()
         operation = {
             '/api/v1/market-data/search': 'instrument_search',
             '/api/v2/market-data/instruments/search': 'instrument_search',

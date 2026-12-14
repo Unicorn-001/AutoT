@@ -11,6 +11,7 @@ from autot.paper_trade.fill_risk import recheck
 from autot.market_context.assessment import assess
 from autot.market_context.store import MarketContextStore
 from autot.utils.financial_validation import decimal_value as D
+from autot.runtime_coordination import coordinated_execution
 from .execution_store import ExecutionStore, encode
 from .external import ExternalBroker, QuoteProvider, InstrumentResolver
 from .etoro.client import Client, BrokerError
@@ -63,7 +64,9 @@ class DemoService:
                             matches.append(dict(scanner_run_id=run_id, opportunity_id=str(index)))
         return matches
 
+    @coordinated_execution
     def submit(self, paper_trade_id, *, confirmed=False):
+        self.client.require_execution(journal=self.store.path, paper=self.paper_path)
         if confirmed is not True or self.client.config.mode != 'demo':
             raise BrokerError('Explicit manual DEMO confirmation is required.')
         # Serialize competing confirmations, including preflight checks. Unknown or
@@ -210,8 +213,10 @@ class DemoService:
                     'Filled settlement/leverage differs from required underlying X1; review directly in eToro.')
         return self.store.update(key, self.client.clean(changes))
 
+    @coordinated_execution
     def close(self, key, *, confirmed=False):
         """Close one tracked, fully filled position; never convert SELL into a short."""
+        self.client.require_execution(journal=self.store.path, paper=self.paper_path)
         if confirmed is not True or self.client.config.mode != 'demo':
             raise BrokerError('Explicit manual DEMO close confirmation is required.')
         record = self.store.get(key)
