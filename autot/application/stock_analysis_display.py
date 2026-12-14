@@ -211,10 +211,79 @@ def render_stock_analysis(saved, rows):
     index = remembered.get('index', 0) if remembered.get('identity') == identity else 0
     if type(index) is not int or not 0 <= index < len(rows):
         index = 0
-    selected = st.selectbox('Inspect saved opportunity', range(len(rows)), index=index,
-                            format_func=lambda i: f"{i + 1}. {shown(rows[i].get('symbol'))} · {shown(rows[i].get('signal'))}",
-                            key='stock_analysis:' + identity)
-    st.session_state['stock_analysis_selection'] = {'identity': identity, 'index': selected}
+    selector_key = 'stock_analysis:' + identity
+
+    def choose_opportunity(candidate_index):
+        st.session_state[selector_key] = candidate_index
+        st.session_state['stock_analysis_selection'] = {
+            'identity': identity,
+            'index': candidate_index,
+        }
+
+    st.caption('Select a stock below to view its trade setup and analysis.')
+
+    # Retain the original selector and its snapshot identity.
+    # Avoid supplying a conflicting default when state exists.
+    selector_options = {}
+    if selector_key not in st.session_state:
+        selector_options['index'] = index
+
+    # Resolve the current selection before drawing the cards.
+    current = st.session_state.get(selector_key, index)
+
+    for start in range(0, len(rows), 3):
+        batch = rows[start:start + 3]
+        columns = st.columns(3)
+
+        for offset, candidate in enumerate(batch):
+            candidate_index = start + offset
+
+            with columns[offset]:
+                with st.container(border=True):
+                    st.text(shown(candidate.get('symbol')))
+
+                    signal = candidate.get('signal')
+
+                    if signal == 'BUY':
+                        st.markdown(':green[**BUY**]')
+                    elif signal == 'SELL':
+                        st.markdown(':red[**SELL**]')
+                    else:
+                        st.text(shown(signal))
+
+                    st.caption('Trade quality')
+                    st.text(display_score(
+                        candidate.get('trade_quality_score')
+                    ))
+
+                    active = candidate_index == current
+
+                    st.button(
+                        'Selected' if active else 'View analysis',
+                        key=f'stock_analysis_card:{identity}:{candidate_index}',
+                        type='primary' if active else 'secondary',
+                        disabled=active,
+                        width='stretch',
+                        on_click=choose_opportunity,
+                        args=(candidate_index,),
+                    )
+
+    selected = st.selectbox(
+        'Inspect saved opportunity',
+        range(len(rows)),
+        format_func=lambda i: (
+            f"{i + 1}. {shown(rows[i].get('symbol'))}"
+            f" · {shown(rows[i].get('signal'))}"
+        ),
+        key=selector_key,
+        **selector_options,
+    )
+
+    st.session_state['stock_analysis_selection'] = {
+        'identity': identity,
+        'index': selected,
+    }
+
     row = rows[selected]
     metadata, settings = mapping(saved.get('universe_metadata')), mapping(saved.get('settings'))
     profile = mapping(mapping(saved.get('settings_state')).get('profile'))

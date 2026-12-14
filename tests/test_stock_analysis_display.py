@@ -459,3 +459,133 @@ def test_configuration_hash_retained_in_advanced_evidence():
         "test-config-hash-123" in j.value
         for j in app.json
     )
+
+
+# Phase 2D.2A — Stock selection card contracts.
+
+def analysis_card(app, index):
+    return next(
+        b for b in app.button
+        if b.key
+        and b.key.startswith("stock_analysis_card:")
+        and b.key.endswith(f":{index}")
+    )
+
+
+@pytest.mark.parametrize("index", [1, 2])
+def test_stock_selection_cards(index):
+    saved = snapshot()
+    before = deepcopy(saved)
+
+    app = AppTest.from_function(
+        body, args=(saved,)
+    ).run()
+
+    assert not app.exception
+    assert analysis_card(app, 0).disabled
+
+    analysis_card(app, index).click().run()
+
+    assert not app.exception
+    assert selector(app).value == index
+    assert analysis_card(app, index).disabled
+    assert not analysis_card(app, 0).disabled
+
+    symbol = saved["outputs"]["trade_opportunities"][index]["symbol"]
+
+    assert symbol in [t.value for t in app.text]
+
+    app.run()
+
+    assert selector(app).value == index
+    assert saved == before
+
+
+def test_dropdown_and_cards_stay_synchronised():
+    saved = snapshot()
+
+    app = AppTest.from_function(
+        body, args=(saved,)
+    ).run()
+
+    selector(app).set_value(2).run()
+
+    assert not app.exception
+    assert analysis_card(app, 2).disabled
+
+    analysis_card(app, 1).click().run()
+
+    assert not app.exception
+    assert selector(app).value == 1
+    assert analysis_card(app, 1).disabled
+    assert not analysis_card(app, 2).disabled
+
+
+def test_cards_preserve_navigation_selection(monkeypatch):
+    from autot.application.scan_store import ScanStore
+
+    saved = snapshot()
+
+    monkeypatch.setattr(
+        ScanStore, "latest", lambda self: saved
+    )
+
+    app = AppTest.from_file(APP).run()
+    app.button(key="nav:Scanner").click().run()
+
+    analysis_card(app, 2).click().run()
+
+    for workspace in ("Home", "Settings", "Scanner"):
+        app.button(key="nav:" + workspace).click().run()
+        assert not app.exception
+
+    assert selector(app).value == 2
+    assert analysis_card(app, 2).disabled
+
+
+def test_cards_respect_saved_display_limit():
+    from autot.settings.store import SettingsStore
+
+    saved = snapshot()
+
+    state = SettingsStore().load().model_dump(mode="json")
+    state["settings"]["scanner"]["top_trade_opportunity_count"] = 2
+
+    saved["settings_state"] = state
+
+    app = AppTest.from_function(
+        body, args=(saved,)
+    ).run()
+
+    cards = [
+        b for b in app.button
+        if b.key and b.key.startswith("stock_analysis_card:")
+    ]
+
+    assert not app.exception
+    assert len(cards) == 2
+
+    assert selector(app).options == [
+        "1. Z · BUY", "2. A · SELL"
+    ]
+
+
+def test_card_selection_resets_for_changed_snapshot():
+    saved = snapshot()
+
+    app = AppTest.from_function(
+        body, args=(saved,)
+    ).run()
+
+    analysis_card(app, 2).click().run()
+
+    previous_key = selector(app).key
+
+    saved["outputs"]["trade_opportunities"].reverse()
+
+    app.run()
+
+    assert not app.exception
+    assert selector(app).key != previous_key
+    assert selector(app).value == 0
+    assert analysis_card(app, 0).disabled
