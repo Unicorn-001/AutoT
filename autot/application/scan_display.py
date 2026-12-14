@@ -197,8 +197,9 @@ def render_scan_results(saved):
         ("Successfully analysed", analysed), ("Skipped / failed", failed),
         ("Trade opportunities", len(scan["trade_opportunities"])),
     ])
-    for column, (label, value) in zip(st.columns(len(metrics)), metrics):
-        column.metric(label, value)
+    with st.container(key="scanner_summary"):
+        for column, (label, value) in zip(st.columns(len(metrics)), metrics):
+            column.metric(label, value)
     if failed:
         st.warning(f"{analysed} of {total} symbols were successfully analysed. {failed} symbols were skipped or failed.")
         with st.expander(f"Skipped / failed symbols ({failed})"):

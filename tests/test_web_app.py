@@ -170,11 +170,18 @@ def test_completed_scan_counts_reasons_and_opportunities(monkeypatch, missing, a
     app.button[0].click().run()
     assert not app.exception
     failed = int(missing or analysis_failure)
-    assert {metric.label: metric.value for metric in app.metric} == {
+    summary = next(block for block in app.get("flex_container")
+                   if block.proto.id.endswith("-scanner_summary"))
+    assert {metric.label: metric.value for metric in summary.metric} == {
         "Constituents fetched": "2", "Usable market data": str(2 - int(missing)),
         "Successfully analysed": str(2 - failed), "Skipped / failed": str(failed),
         "Trade opportunities": str(2 - failed),
     }
+    overview = {m.label: m.value for m in app.metric if m not in summary.metric}
+    assert overview == {label: "Unavailable" for label in (
+        "BUY votes", "HOLD votes", "SELL votes", "BUY", "HOLD", "SELL",
+        "Historical return", "Win rate",
+    )}
     if failed:
         failures = app.dataframe[0].value.to_dict("records")
         assert failures == [{"symbol": "BBB", "reason": "No usable market data returned; cause unverified" if missing else "Analysis failed; see server logs."}]

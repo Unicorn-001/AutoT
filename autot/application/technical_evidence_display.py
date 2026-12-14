@@ -131,6 +131,7 @@ def decimal_text(value):
 
 def missing_measurement(row, field):
     groups = (
+        ({"trend_strength_score"}, "trend_strength_label"),
         (VOLUME_FIELDS, "volume_strength_label"),
         (RELATIVE_FIELDS, "relative_strength_label"),
         (SUPPORT_FIELDS, "support_resistance_label"),

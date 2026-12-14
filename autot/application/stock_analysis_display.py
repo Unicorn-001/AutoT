@@ -312,6 +312,16 @@ def render_stock_analysis(saved, rows):
     st.caption('Proposed historical price levels, not guaranteed execution or exit prices. '
                'A saved signal does not establish actionability at the current market price.')
 
+    from autot.application.technical_overview_display import (
+        render_technical_overview,
+    )
+
+    from autot.application.opportunity_explanation_display import render_opportunity_explanation
+
+    render_opportunity_explanation(saved, row)
+    with st.expander("Technical overview — scores, votes and history"):
+        render_technical_overview(row)
+
     raw_evidence_groups = []
 
     def show_evidence(record, fields):
