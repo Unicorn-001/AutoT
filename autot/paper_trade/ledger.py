@@ -7,6 +7,7 @@ from overwriting concurrent monitor/manual actions. Money is JSON decimal text.
 
 from autot.runtime_coordination import coordinated_context
 from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import logging
 from pathlib import Path
@@ -35,6 +36,9 @@ def opportunity_identity(snapshot):
 
 class ConcurrentUpdate(ValueError):
     pass
+
+
+_transaction = ContextVar("paper_execution_transaction", default=None)
 
 
 class Ledger:
@@ -95,6 +99,10 @@ class Ledger:
     @contextmanager
     @coordinated_context
     def connection(self):
+        shared = _transaction.get()
+        if shared is not None and shared[0] == self.path.resolve():
+            yield shared[1]
+            return
         db = sqlite3.connect(self.path, timeout=10)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
@@ -103,6 +111,21 @@ class Ledger:
                 yield db
         finally:
             db.close()
+
+    @contextmanager
+    def execution_transaction(self):
+        """Commit an account catch-up and its audit events together, or roll back.
+
+        Context-local reuse keeps readers/writers on this worker's transaction;
+        other threads/processes still use SQLite's normal isolation.
+        """
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            token = _transaction.set((self.path.resolve(), db))
+            try:
+                yield
+            finally:
+                _transaction.reset(token)
 
     @staticmethod
     def decode(row):
@@ -181,7 +204,7 @@ class Ledger:
         with self.connection() as db:
             return self._summaries(db)
 
-    def preview_admission(self, snapshot):
+    def preview_admission(self, snapshot, *, calendar=None):
         """Advisory read only. Confirmation always checks again under the write lock."""
         from autot.portfolio_risk.engine import evaluate_admission
         with self.connection() as db:
@@ -191,7 +214,10 @@ class Ledger:
                 summary = dict(currency=snapshot['currency'], capital=D(snapshot['account_capital']),
                                realized_pnl=D(0), unrealized_pnl=D(0), reserved=D(0),
                                available=D(snapshot['account_capital']))
-            trades = [self.decode(r) for r in db.execute('SELECT * FROM trades')]
+            trades = [self._with_hold(db, r) for r in db.execute('SELECT * FROM trades')]
+            from autot.paper_trade.recovery import require_admission_frontier
+            from autot.paper_trade.sessions import SessionCalendar
+            require_admission_frontier(snapshot, trades, calendar or SessionCalendar())
             return evaluate_admission(snapshot, trades, summary)
 
     def portfolio_exposures(self, settings_state, *, when):
@@ -240,7 +266,7 @@ class Ledger:
                 proposal=json.loads(r['proposal_json']), decision=json.loads(r['decision_json'])))
                 for r in db.execute('SELECT * FROM paper_trade_rejections ORDER BY rowid DESC LIMIT ?', (limit,))]
 
-    def confirm(self, key, snapshot, state, *, create_another=False):
+    def confirm(self, key, snapshot, state, *, create_another=False, calendar=None):
         if not isinstance(key, str) or not 1 <= len(key) <= 200:
             raise ValueError("A confirmation event key is required.")
         identity = opportunity_identity(snapshot)
@@ -253,6 +279,10 @@ class Ledger:
                 previous = self._by_opportunity(db, identity)
                 if previous:
                     return self._with_hold(db, previous)
+            from autot.paper_trade.recovery import require_admission_frontier
+            from autot.paper_trade.sessions import SessionCalendar
+            require_admission_frontier(snapshot, [self._with_hold(db, r) for r in db.execute('SELECT * FROM trades')],
+                                       calendar or SessionCalendar())
             currency, capital = snapshot["currency"], snapshot["account_capital"]
             db.execute("INSERT OR IGNORE INTO accounts VALUES (?, ?)", (currency, capital))
             summary = self._summaries(db)[currency]
@@ -273,7 +303,8 @@ class Ledger:
 
     def update(self, trade, state, *, events=(), run_id=None, evaluator=None):
         with self.connection() as db:
-            db.execute("BEGIN IMMEDIATE")
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
             current = db.execute('SELECT * FROM trades WHERE trade_id=?', (trade['trade_id'],)).fetchone()
             if current is None or current['revision'] != trade['revision']:
                 raise ConcurrentUpdate('Trade changed during monitoring; retry the update.')
@@ -286,6 +317,9 @@ class Ledger:
             def fill_recheck(price, fill_time):
                 from autot.paper_trade.recovery import require_historical_account_state
                 require_historical_account_state(persisted_trade)
+                from autot.paper_trade.recovery import require_account_frontier
+                require_account_frontier([self.decode(r) for r in db.execute('SELECT * FROM trades')],
+                                         trade['currency'], fill_time, entry=True)
                 from autot.paper_trade.fill_risk import recheck
                 return recheck(trade, price,
                                [self.decode(r) for r in db.execute('SELECT * FROM trades')],
@@ -299,7 +333,7 @@ class Ledger:
                 if check['decision'] == 'REJECT':
                     from autot.paper_trade.service import initial_state
                     state = dict(initial_state(), status='CANCELLED',
-                                 cancelled_at=check['rechecked_at'], fill_time_risk_check=check,
+                                 cancelled_at=check['fill_time'], fill_time_risk_check=check,
                                  exit_reason='FILL_TIME_REJECTED: ' + check['reason'])
                     events = ()
                 elif check['decision'] == 'RESIZE':

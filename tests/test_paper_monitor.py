@@ -367,7 +367,8 @@ def test_monitor_preserves_snapshots_analysis_and_admission(setup, monkeypatch):
     from tests.test_strategy_analysis import seed
     from autot.application import scanner_service
     service, provider, now = setup
-    closed = seed(service.ledger)
+    from datetime import timedelta
+    closed = seed(service.ledger, created=now[0]-timedelta(days=7), opening=OPEN-timedelta(days=7))
     trade = confirm(service)
     before_analysis = StrategyAnalysisService(service.ledger).report()
     with service.ledger.connection() as db:

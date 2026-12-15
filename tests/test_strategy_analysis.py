@@ -28,27 +28,28 @@ def feature(strategy='EMA_RSI', signal='BUY', enabled=True):
 
 
 def seed(ledger, *, key='one', pnl='100', side='BUY', market='US', mode='FORWARD_TEST',
-         regime='STRONG_UPTREND', features=True, profile_version=1, config_hash=None, **updates):
+         regime='STRONG_UPTREND', features=True, profile_version=1, config_hash=None,
+         created=CREATED, opening=OPEN, **updates):
     row = opportunity(side, {'US': 'AAPL', 'UK': 'AZN.L', 'IN': 'INFY.NS'}[market])
     row['market_regime'] = regime
     if features:
         row['strategy_features'] = dict(version=1, strategies=[feature('EMA_RSI', side), feature('MACD', side),
             feature('SUPERTREND', side), feature('BOLLINGER', 'SELL' if side == 'BUY' else 'BUY'), feature('ADX', 'HOLD')])
-    snap = build_snapshot(row, market=market, index_name='Test', signal_time=CREATED-timedelta(hours=1),
+    snap = build_snapshot(row, market=market, index_name='Test', signal_time=created-timedelta(hours=1),
                           timeframe='1d', quote_currency={'US': 'USD', 'UK': 'GBP', 'IN': 'INR'}[market],
-                          capital=10000, risk_percent=1, metadata={}, created_at=CREATED, calendar=SyntheticCalendar())
+                          capital=10000, risk_percent=1, metadata={}, created_at=created, calendar=SyntheticCalendar())
     # Arbitrary cohort metadata in a legacy import fixture, not a newly validated admission.
     if mode is not None:
         snap.update(mode=mode)
     snap.update(strategy_profile_id='control', strategy_profile_name='Control', strategy_profile_version=profile_version,
                 strategy_config_hash=config_hash or 'hash-a')
     snap.update(updates)
-    trade = ledger.confirm(key, snap, initial_state(), create_another=True)
-    state = {k: trade[k] for k in STATE_FIELDS}
-    state.update(status='CLOSED', fill_price='100', filled_at=OPEN.isoformat(), closed_at=(OPEN+BAR).isoformat(),
+    from tests.historical_ledger_fixtures import historical_trade
+    state = initial_state()
+    state.update(status='CLOSED', fill_price='100', filled_at=opening.isoformat(), closed_at=(opening+BAR).isoformat(),
                  realized_pnl=str(pnl), exit_price=str(100+D(pnl)/20*(1 if side == 'BUY' else -1)),
-                 exit_reason='MANUAL_CLOSE', last_checked_at=OPEN.isoformat())
-    return ledger.update(trade, state)
+                 exit_reason='MANUAL_CLOSE', last_checked_at=opening.isoformat())
+    return historical_trade(ledger, key, snap, state)
 
 
 @pytest.fixture

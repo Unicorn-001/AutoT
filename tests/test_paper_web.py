@@ -242,7 +242,8 @@ def summary_fixture(service):
                          closed_at=(OPEN + BAR).isoformat(), intrabar_sequence_ambiguous=True)
         if status == "CANCELLED":
             state["cancelled_at"] = CREATED.isoformat()
-        result.append(service.ledger.confirm(status, snapshot, state, create_another=True))
+        from tests.historical_ledger_fixtures import historical_trade
+        result.append(historical_trade(service.ledger, status, snapshot, state))
     for market in ("UK", "IN"):
         confirm(service, key=market, market=market)
     return result

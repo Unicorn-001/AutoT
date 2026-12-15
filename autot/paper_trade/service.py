@@ -7,7 +7,7 @@ import json
 import logging
 
 from autot.paper_trade import audit
-from autot.paper_trade.intraday import HistoryUnavailable
+from autot.paper_trade.intraday import HistoryUnavailable, IntradayBatch
 from autot.paper_trade.ledger import ConcurrentUpdate
 from autot.paper_trade.sessions import BAR, MARKETS, SessionCalendar, utc
 from autot.paper_trade.recovery import execution_eligibility, require_historical_account_state
@@ -120,11 +120,13 @@ def close_at(trade, state, price, stamp, reason):
                  pnl_percent=str(pnl / (D(state["fill_price"]) * trade["quantity"]) * 100), exit_reason=reason)
 
 
-def evaluate_bars(trade, batch, *, end, calendar, events=None, fill_recheck=None):
+def evaluate_bars(trade, batch, *, end, calendar, events=None, fill_recheck=None, entry_only=False):
     """Consume only a contiguous prefix of completed regular-session bars.
 
     Opening gaps execute at OPEN (including targets). Otherwise stop takes
-    precedence over target. A manual close executes at the first bar OPEN at or
+    precedence over target. entry_only persists the opening admission without
+    consuming the candle; the account coordinator executes exits in phase two.
+    A manual close executes at the first bar OPEN at or
     after the request, never at a stale last price or before historical events.
     """
     events = events if events is not None else []
@@ -167,7 +169,7 @@ def evaluate_bars(trade, batch, *, end, calendar, events=None, fill_recheck=None
                 check = fill_recheck(opening, stamp.isoformat())
                 state['fill_time_risk_check'] = check
                 if check['decision'] == 'REJECT':
-                    state.update(status='CANCELLED', cancelled_at=check['rechecked_at'],
+                    state.update(status='CANCELLED', cancelled_at=stamp.isoformat(),
                                  exit_reason='FILL_TIME_REJECTED: ' + check['reason'],
                                  last_checked_at=stamp.isoformat())
                     break
@@ -177,6 +179,8 @@ def evaluate_bars(trade, batch, *, end, calendar, events=None, fill_recheck=None
                                      before=before, bar=bar, scale=scale)
             entry_event['price'] = str(opening)
             events.append(entry_event)
+        if entry_only:
+            return state
         stop, target = D(trade["stop_loss"]), D(trade["take_profit"])
         buy = trade["side"] == "BUY"
         gap_stop = opening <= stop if buy else opening >= stop
@@ -245,7 +249,7 @@ class PaperTradingService:
     def preview_admission(self, opportunity, *, settings_state=None, **context):
         """Evaluate a NEW proposed exposure without reserving capital or creating trades."""
         snapshot = self._admission_snapshot(opportunity, self._resolve_settings(settings_state), **context)
-        return self.ledger.preview_admission(snapshot)
+        return self.ledger.preview_admission(snapshot, calendar=self.calendar)
 
     def confirm(self, confirmation_key, opportunity, *, create_another=False, settings_state=None, **context):
         existing = self.ledger.by_confirmation(confirmation_key)
@@ -257,7 +261,7 @@ class PaperTradingService:
             if existing:
                 return existing
         snapshot = self._admission_snapshot(opportunity, settings_state, **context)
-        return self.ledger.confirm(confirmation_key, snapshot, initial_state(), create_another=create_another)
+        return self.ledger.confirm(confirmation_key, snapshot, initial_state(), create_another=create_another, calendar=self.calendar)
 
     def cancel(self, trade_id):
         trade = self.ledger.get(trade_id)
@@ -292,125 +296,169 @@ class PaperTradingService:
         self.last_update_run_id = run_id
         counts = dict.fromkeys(('trades_considered', 'trades_updated', 'trades_opened', 'trades_closed',
                                'bars_processed', 'warnings_count', 'errors_count'), 0)
-        updated, conflicts = [], 0
+        end = utc(self.clock())
+        original, active, held = [], [], []
+        diagnostics, plans = [], []
         fatal = False
-        diagnostics = []
-        held = []
+        conflicts = 0
         try:
-            for trade in self.ledger.active_trades():
-                if trade.get('operational_hold'):
-                    held.append(trade['trade_id'])
-                    continue
-                counts['trades_considered'] += 1
-                end = utc(self.clock())
+            original = self.ledger.active_trades()
+            all_before = self.ledger.all()
+            held = [t['trade_id'] for t in original if t.get('operational_hold')]
+            active = [t for t in original if not t.get('operational_hold')]
+            order = {t['trade_id']: i for i, t in enumerate(original)}
+            counts['trades_considered'] = len(active)
+            # Fetch evidence before taking the account write transaction. No state
+            # changes occur until every revision has been checked under that lock.
+            for trade in active:
                 start = utc(trade['last_checked_at']) + BAR if trade['last_checked_at'] else utc(trade['eligible_at'])
-                events = []
-                phase = 'calendar'
                 try:
                     if hasattr(self.calendar, 'validate_instrument'):
                         self.calendar.validate_instrument(trade['market'], trade['symbol'])
                     eligible = execution_eligibility(trade, self.calendar)
                     start = utc(trade['last_checked_at']) + BAR if trade['last_checked_at'] else eligible
                     require_historical_account_state(trade)
-                    if next(self.calendar.completed_starts(trade['market'], start, end), None) is None:
-                        updated.append(trade)
-                        if trade['review_required']:
-                            counts['warnings_count'] += 1
-                        continue
-                    phase = 'provider'
-                    from autot.paper_trade.intraday import YahooIntradayProvider
-                    provider_context = (dict(market=trade['market'], quote_currency=trade['quote_currency'],
-                                             quote_scale=trade['quote_scale'], calendar=self.calendar)
-                                        if isinstance(self.provider, YahooIntradayProvider) else {})
-                    batch = self.provider.get_intraday_bars(trade['symbol'], start, end, interval='5m',
-                                                            **provider_context)
-                    phase = 'persistence'
-                    def evaluate(fill_recheck):
-                        nonlocal phase
-                        phase = 'provider'
-                        evaluated = evaluate_bars(trade, batch, end=end, calendar=self.calendar,
-                                                  events=events, fill_recheck=fill_recheck)
-                        phase = 'persistence'
-                        return evaluated
-                    result = self.ledger.update(trade, None, events=events, run_id=run_id,
-                                                evaluator=evaluate)
-                    state = result
-                    counts['bars_processed'] += sum(e['event_type'] == 'POSITION_CHECKED' for e in events)
-                    counts['trades_opened'] += int(not trade['fill_price'] and bool(state['fill_price']))
-                    counts['trades_closed'] += int(state['status'] == 'CLOSED')
-                except ConcurrentUpdate:
-                    conflicts += 1
-                    counts['warnings_count'] += 1
-                    updated.append(self.ledger.get(trade['trade_id']))
-                    continue
+                    stamps = list(self.calendar.completed_starts(trade['market'], start, end))
+                    batch = None
+                    if stamps:
+                        from autot.paper_trade.intraday import YahooIntradayProvider
+                        context = (dict(market=trade['market'], quote_currency=trade['quote_currency'],
+                                        quote_scale=trade['quote_scale'], calendar=self.calendar)
+                                   if isinstance(self.provider, YahooIntradayProvider) else {})
+                        batch = self.provider.get_intraday_bars(trade['symbol'], start, end, interval='5m', **context)
+                        if quote_scale(trade['market'], batch.quote_currency) != D(trade['quote_scale']):
+                            raise HistoryUnavailable('Quote unit changed.', 'INVALID_QUOTE_UNITS')
+                        if len({b.timestamp for b in batch.bars}) != len(batch.bars):
+                            raise HistoryUnavailable('Duplicate intraday timestamps.')
+                    plans.append((trade, stamps, batch, None, start))
                 except ValueError as error:
-                    counts['errors_count'] += 1
-                    LOGGER.warning('Paper provider/execution verification failed for trade %s', trade['trade_id'])
-                    # Roll back evaluated events along with a rejected state change.
-                    state = {key: trade.get(key) for key in STATE_FIELDS}
-                    category = getattr(error, 'code', 'EXECUTION_UNVERIFIED')
-                    detail = diagnostic(trade, start, end, type(self.provider).__name__, category)
+                    plans.append((trade, [], None, error, start))
+
+            with self.ledger.execution_transaction():
+                current = self.ledger.active_trades()
+                if ([(t['trade_id'], t['revision']) for t in current] != [(t['trade_id'], t['revision']) for t in original]
+                        or [(t['trade_id'], t['revision']) for t in self.ledger.all()] !=
+                        [(t['trade_id'], t['revision']) for t in all_before]):
+                    raise ConcurrentUpdate('Account changed while fetching execution evidence; retry.')
+                blocked = {}
+
+                def review(trade, stamp, category, error=None):
+                    detail = diagnostic(trade, stamp, end, type(self.provider).__name__, category)
                     if getattr(error, 'plan', None):
-                        detail['original_eligible_at'] = trade['eligible_at']
-                        detail['expected_execution_session'] = error.plan['corrected_eligible_at'][:10]
-                        detail['corrected_eligible_at'] = error.plan['corrected_eligible_at']
+                        detail.update(original_eligible_at=trade['eligible_at'],
+                                      expected_execution_session=error.plan['corrected_eligible_at'][:10],
+                                      corrected_eligible_at=error.plan['corrected_eligible_at'])
                     diagnostics.append(detail)
+                    state = {k: trade.get(k) for k in STATE_FIELDS}
                     state.update(review_required=True, diagnostic=detail,
                                  review_reason=category + ': ' + detail['next_action'])
-                    failures = []
-                    if phase == 'provider':
-                        failures.append(audit.event('DATA_UNAVAILABLE', state, when=end.isoformat(),
-                                                    before=trade['status'], reason=state['review_reason'],
-                                                    identity=start.isoformat()))
-                    try:
-                        result = self.ledger.update(trade, state, events=failures, run_id=run_id)
-                    except ConcurrentUpdate:
-                        conflicts += 1
-                        counts['warnings_count'] += 1
-                        updated.append(self.ledger.get(trade['trade_id']))
-                        continue
-                if state.get('review_required') and state.get('diagnostic') and state['diagnostic'] not in diagnostics:
-                    diagnostics.append(state['diagnostic'])
-                if state.get('review_required') and not state.get('diagnostic'):
-                    detail = diagnostic(trade, start, end, type(self.provider).__name__, 'MISSING_EXECUTION_BAR')
-                    diagnostics.append(detail)
-                check = state.get('fill_time_risk_check')
-                if check and check['decision'] == 'REJECT':
-                    diagnostics.append(diagnostic(trade, start, end, type(self.provider).__name__, check['reason']))
-                counts['trades_updated'] += int(any(state.get(k) != trade.get(k) for k in STATE_FIELDS))
-                counts['warnings_count'] += int(state['review_required'])
-                updated.append(result)
+                    event = audit.event('MISSING_EXPECTED_BAR' if category == 'MISSING_EXECUTION_BAR' else 'DATA_UNAVAILABLE',
+                                        state, when=stamp.isoformat(),
+                                        before=trade['status'], reason=state['review_reason'], identity=stamp.isoformat())
+                    if category == 'MISSING_EXECUTION_BAR':
+                        event['bar_time'] = stamp.isoformat()
+                    self.ledger.update(trade, state, events=[event], run_id=run_id)
+
+                jobs = {}
+                bar_indexes = {}
+                for trade, stamps, batch, error, start in plans:
+                    if error:
+                        category = getattr(error, 'code', 'EXECUTION_UNVERIFIED')
+                        review(trade, start, category, error)
+                        counts['errors_count'] += 1
+                        if category not in ('RECOVERY_AUTHORIZATION_REQUIRED', 'HISTORICAL_ACCOUNT_STATE_UNVERIFIED'):
+                            frontier = (start, order[trade['trade_id']] if trade['status'] == 'PENDING_ENTRY' else -1)
+                            blocked[trade['currency']] = min(frontier, blocked.get(trade['currency'], frontier))
+                    if batch is not None:
+                        bar_indexes[trade['trade_id']] = {b.timestamp: b for b in batch.bars}
+                    for stamp in stamps:
+                        jobs.setdefault(stamp, []).append((trade['trade_id'], batch))
+                for stamp, candidates in sorted(jobs.items()):
+                    live = [(self.ledger.get(key), batch) for key, batch in candidates]
+                    live = [(t, batch) for t, batch in live if t['status'] in ('PENDING_ENTRY', 'OPEN')]
+                    # Validate the complete timestamp before any entry can use it.
+                    for trade, batch in live:
+                        if stamp not in bar_indexes[trade['trade_id']]:
+                            frontier = (stamp, order[trade['trade_id']] if trade['status'] == 'PENDING_ENTRY' else -1)
+                            blocked[trade['currency']] = min(frontier, blocked.get(trade['currency'], frontier))
+                    from autot.paper_trade.recovery import require_account_frontier
+                    for trade, batch in live:
+                        if trade['status'] == 'PENDING_ENTRY':
+                            try:
+                                require_account_frontier(all_before, trade['currency'], stamp, entry=True)
+                            except ValueError:
+                                frontier = (stamp, -1)
+                                blocked[trade['currency']] = min(frontier, blocked.get(trade['currency'], frontier))
+                    ready = []
+                    for trade, batch in live:
+                        if (stamp, order[trade['trade_id']]) >= blocked.get(trade['currency'], (end, -1)):
+                            category = ('MISSING_EXECUTION_BAR' if stamp not in bar_indexes[trade['trade_id']]
+                                        else 'HISTORICAL_ACCOUNT_STATE_UNVERIFIED')
+                            if not trade['review_required']:
+                                review(trade, stamp, category)
+                            continue
+                        ready.append((trade, IntradayBatch([bar_indexes[trade['trade_id']][stamp]],
+                                                           batch.quote_currency, batch.source, batch.evidence)))
+                    # Stable ledger admission order breaks ties. All entries use
+                    # pre-exit capital; no exit in this candle funds another entry.
+                    for entry_only in (True, False):
+                        for previous, batch in ready:
+                            trade = self.ledger.get(previous['trade_id'])
+                            if trade['status'] not in ('PENDING_ENTRY', 'OPEN'):
+                                continue
+                            if entry_only and trade['status'] != 'PENDING_ENTRY':
+                                continue
+                            events = []
+                            def evaluate(fill_recheck):
+                                return evaluate_bars(trade, batch, end=stamp + BAR, calendar=self.calendar,
+                                                     events=events, fill_recheck=fill_recheck, entry_only=entry_only)
+                            self.ledger.update(trade, None, events=events, run_id=run_id, evaluator=evaluate)
+                            counts['bars_processed'] += sum(e['event_type'] == 'POSITION_CHECKED' for e in events)
+                updated = [self.ledger.get(t['trade_id']) for t in active]
+                for before, after in zip(active, updated):
+                    counts['trades_opened'] += int(not before['fill_price'] and bool(after['fill_price']))
+                    counts['trades_closed'] += int(after['status'] == 'CLOSED')
+                    counts['trades_updated'] += int(any(before.get(k) != after.get(k) for k in STATE_FIELDS))
+                    counts['warnings_count'] += int(after['review_required'])
+                    if after['review_required'] and after.get('diagnostic') and after['diagnostic'] not in diagnostics:
+                        diagnostics.append(after['diagnostic'])
+                    check = after.get('fill_time_risk_check')
+                    if check and check['decision'] == 'REJECT':
+                        diagnostics.append(diagnostic(after, utc(check['fill_time']), end,
+                                                      type(self.provider).__name__, check['reason']))
+        except ConcurrentUpdate:
+            conflicts += 1
+            counts.update(trades_updated=0, trades_opened=0, trades_closed=0, bars_processed=0)
+            counts['warnings_count'] += 1
+            updated = self.ledger.active_trades()
         except BaseException:
             fatal = True
             counts['errors_count'] += 1
+            counts.update(trades_updated=0, trades_opened=0, trades_closed=0, bars_processed=0)
             raise
         finally:
             if fatal or counts['errors_count']:
-                status = 'PARTIAL' if counts['bars_processed'] else 'FAILED'
+                status = 'PARTIAL' if counts['bars_processed'] and not fatal else 'FAILED'
             elif counts['warnings_count']:
                 status = 'PARTIAL'
-            elif not counts['trades_considered'] and not held:
+            elif not active and not held:
                 status = 'NO_WORK'
             else:
                 status = 'SUCCESS'
-            self.ledger.finish_run(run_id, counts, status, {'concurrent_conflicts': conflicts,
-                                                          'aborted': fatal,
-                                                          'held_trade_ids': held,
-                                                          'held_count': len(held),
-                                                          'operational_status': status if status not in ('SUCCESS', 'NO_WORK') else
-                                                          'HEALTHY_WITH_HOLDS' if held else 'CLEAR',
-                                                          'error_category': 'ABORTED' if fatal else
-                                                          diagnostics[0]['category'] if diagnostics else
-                                                          'UPDATE_UNVERIFIED' if counts['errors_count'] else
-                                                          'REVIEW_REQUIRED' if counts['warnings_count'] else None,
-                                                          'diagnostics': diagnostics})
+            self.ledger.finish_run(run_id, counts, status, dict(
+                concurrent_conflicts=conflicts, aborted=fatal, held_trade_ids=held, held_count=len(held),
+                operational_status=status if status not in ('SUCCESS', 'NO_WORK') else
+                'HEALTHY_WITH_HOLDS' if held else 'CLEAR',
+                error_category='ABORTED' if fatal else 'CONCURRENT_UPDATE' if conflicts else
+                diagnostics[0]['category'] if diagnostics else None,
+                diagnostics=diagnostics))
         return updated
 
 
 def diagnostic(trade, start, end, provider, category):
     actions = {
         'RECOVERY_AUTHORIZATION_REQUIRED': 'Review holiday correction proposal and obtain explicit user authorization.',
-        'HISTORICAL_ACCOUNT_STATE_UNVERIFIED': 'Keep pending; verified historical account evidence and a reviewed reconstruction mechanism are required.',
+        'HISTORICAL_ACCOUNT_STATE_UNVERIFIED': 'Keep the affected state unchanged; obtain missing account evidence or a reviewed historical reconstruction before execution.',
         'CALENDAR_UNAVAILABLE': 'Verify instrument mapping and install the reviewed calendar coverage.',
         'PROVIDER_CONNECTION_FAILURE': 'Retry the provider connection; retain the historical requested range.',
         'INVALID_QUOTE_UNITS': 'Verify currency and quote units before execution.',

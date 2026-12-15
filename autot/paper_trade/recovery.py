@@ -116,6 +116,44 @@ def diagnose(path, calendar=None):
         return results
 
 
+def require_account_frontier(trades, currency, when, *, entry=False):
+    """Reject present-state substitution when a historical account view is needed.
+
+    This is a gate, not a replay/migration of pre-existing executions. Operational
+    timestamps (audit recording, review, hold authorization) are not market events.
+    """
+    when = utc(when)
+    for trade in trades:
+        if trade['currency'] != currency:
+            continue
+        if any(trade.get(key) and utc(trade[key]) > when for key in
+               ('created_at', 'filled_at', 'closed_at', 'cancelled_at', 'last_checked_at')):
+            raise HistoricalAccountStateUnverified('Account contains later events; historical reconstruction is required.')
+        if entry and trade.get('closed_at') and utc(trade['closed_at']) == when:
+            raise HistoricalAccountStateUnverified('Same-bar exit must not fund a historical entry.')
+
+
+def require_admission_frontier(snapshot, trades, calendar):
+    """New manual admissions require an up-to-date execution frontier.
+
+    Held and calendar-gated reservations remain deliberately frozen by existing
+    operator policy. They neither release capital nor realize hypothetical P&L.
+    """
+    from autot.paper_trade.sessions import BAR
+    when = utc(snapshot['created_at'])
+    require_account_frontier(trades, snapshot['currency'], when, entry=True)
+    for trade in trades:
+        if (trade['currency'] != snapshot['currency'] or trade['status'] not in ('PENDING_ENTRY', 'OPEN')
+                or trade.get('operational_hold') or trade.get('calendar_recovery')):
+            continue
+        try:
+            start = utc(trade['last_checked_at']) + BAR if trade['last_checked_at'] else execution_eligibility(trade, calendar)
+        except RecoveryRequired:
+            continue
+        if next(calendar.completed_starts(trade['market'], start, when), None) is not None:
+            raise HistoricalAccountStateUnverified('Update positions before admitting another trade; account execution is overdue.')
+
+
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description='Read-only paper calendar recovery proposals')
