@@ -7,6 +7,10 @@ storage for paper trades. Older Web V1 notes in DEPLOYMENT.md predate these dura
 
 ## Local operations
 
+For installation-free macOS lifecycle commands, see [Local service manager V1](SERVICE_MANAGER_V1.md).
+The manager requires an explicit initialized runtime and preserves the existing quiescent
+backup restrictions, including refusal of legacy supplemental CSV/JSON layouts.
+
 From the checkout, with its virtual environment activated:
 
 ```sh
