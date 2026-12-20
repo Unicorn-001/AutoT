@@ -26,6 +26,13 @@ LOGGER = logging.getLogger(__name__)
 def main():
     st.set_page_config(page_title="AutoT", layout="wide")
 
+    workspace = render_navigation()
+    if workspace == 'Paper Trading Control Centre':
+        from autot.application.control_centre_display import render_control_centre
+        render_scan_status()
+        render_control_centre()
+        return
+
     try:
         initialize_runtime()
         config = ConfigurationManager()
@@ -38,7 +45,6 @@ def main():
     active = store.load()
     if store.warning:
         st.warning(store.warning)
-    workspace = render_navigation()
     render_scan_status()
     if workspace == "Home":
         render_home()

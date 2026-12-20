@@ -418,11 +418,11 @@ def test_research_navigation_preserves_scan_status_and_results(monkeypatch, stat
     monkeypatch.setattr(scan_display, "render_scan_results", lambda saved: None)
     monkeypatch.setattr(paper_display, "render_opportunity_actions", lambda saved: None)
     at = AppTest.from_file(APP).run().button(key="nav:Scanner").click().run()
-    assert [b.label for b in at.sidebar.button] == ["Home", "Scanner", "Paper Trading", "Real Trade Journal",
+    assert [b.label for b in at.sidebar.button] == ["Home", "Paper Trading Control Centre", "Scanner", "Paper Trading", "Real Trade Journal",
                                                         "Broker / eToro Demo", "Research Laboratory", "Settings", "System Health / Status"]
     saved = {"sentinel": "existing scan"}
     at.session_state["scan"] = saved
-    for workspace in ("Research Laboratory", "Scanner", "Research Laboratory", "Scanner"):
+    for workspace in ("Research Laboratory", "Paper Trading Control Centre", "Scanner", "Research Laboratory", "Scanner"):
         before = len(calls)
         at.button(key="nav:" + workspace).click().run()
         assert not at.exception

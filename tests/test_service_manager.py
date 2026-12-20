@@ -1,8 +1,10 @@
 """Offline lifecycle contracts; never launch trading workers or market providers."""
+from contextlib import contextmanager
 import copy
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -19,9 +21,46 @@ from tests.test_backup import stores
 @pytest.fixture(autouse=True)
 def isolated_runtime_data(monkeypatch):
     # Darwin Unix sockets require a short pathname, independent of pytest's base directory.
-    with tempfile.TemporaryDirectory(prefix='asm-', dir='/private/tmp') as directory:
-        monkeypatch.setenv('AUTOT_DATA_DIR', str(Path(directory) / 'runtime'))
+    directory = Path(tempfile.mkdtemp(prefix='asm-', dir='/private/tmp'))
+    root = directory / 'runtime'
+    monkeypatch.setenv('AUTOT_DATA_DIR', str(root))
+    try:
         yield
+    finally:
+        require_released_runtime(root)
+        shutil.rmtree(directory)
+
+
+def require_released_runtime(root):
+    # A failed stop must leave the original inode and stores available for recovery.
+    home = root / '.service-manager'
+    if home.is_dir():
+        try:
+            with sm.exclusive(home / 'manager.lock'), sm.exclusive(home / 'supervisor.lock'):
+                pass
+        except sm.Refused as error:
+            raise RuntimeError(f'Lifecycle still owned. Preserved test runtime {root}') from error
+
+
+def require_clean_host():
+    # A detached supervisor would refuse both launch and shutdown on this host.
+    if sm.process_candidates():
+        raise sm.Refused('External AutoT service detected before test supervisor launch.')
+
+
+def finish_supervisor(manager, proc):
+    # A direct child may still be binding its socket or completing an earlier stop.
+    deadline = time.monotonic() + 15
+    while proc.poll() is None:
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f'Test supervisor still running at {manager.root}')
+        if manager.rpc('status') is not None:
+            manager.timeout = 5
+            with manager.lifecycle():
+                manager.stop()
+            break
+        time.sleep(.05)
+    proc.wait(timeout=5)
 
 
 @pytest.fixture
@@ -307,7 +346,8 @@ sm.subprocess.Popen = spawn
 sm.Manager(sm.resolve_runtime(), int(sys.argv[2]), timeout=15).serve()
 ''')
     environment = {**os.environ, 'PYTHONPATH': str(sm.PROJECT_ROOT)}
-    child = subprocess.Popen([sys.executable, str(supervisor), str(server), str(manager.port)], env=environment)
+    require_clean_host()
+    child = subprocess.Popen([sys.executable, str(supervisor), str(server), str(manager.port)], env=environment, start_new_session=True)
     try:
         deadline = time.monotonic() + 10
         state = None
@@ -330,13 +370,7 @@ sm.Manager(sm.resolve_runtime(), int(sys.argv[2]), timeout=15).serve()
         assert len(list_backups(verify=True)) == 1
         assert (manager.home / 'supervisor.lock').exists()
     finally:
-        if child.poll() is None:
-            # Fixture cleanup only; production manager never uses forced termination.
-            try:
-                manager.rpc('stop')
-            finally:
-                child.terminate()
-                child.wait(timeout=5)
+        finish_supervisor(manager, child)
 
 
 def test_enabled_services_success(manager, quiet, monkeypatch):
@@ -405,9 +439,10 @@ signal.signal(signal.SIGTERM, admit)
 print('ready', flush=True)
 signal.pause()
 '''], stdout=subprocess.PIPE)
-    paper = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(40)'])
-    manager.children = {admitting_service: admitting, 'paper': paper}
+    manager.children[admitting_service] = admitting
     try:
+        paper = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(40)'])
+        manager.children['paper'] = paper
         assert admitting.stdout.readline() == b'ready\n'
         with pytest.raises(sm.Refused, match='trades') as error:
             manager.stop_children()
@@ -465,13 +500,14 @@ def test_writer_barrier_preserves_paper(manager, quiet):
 def test_delayed_backup_outlives_client(manager, tmp_path, monkeypatch, capsys):
     from autot.backup import repository_lock, list_backups
     # A real supervisor with no workers, blocked by another backup repository user.
+    require_clean_host()
     proc = subprocess.Popen([sys.executable, '-c', '''
 import sys
 from autot import service_manager as sm
 manager = sm.Manager(sm.resolve_runtime(), int(sys.argv[1]))
 manager.launch = lambda: None
 manager.serve()
-''', str(manager.port)])
+''', str(manager.port)], start_new_session=True)
     try:
         deadline = time.monotonic() + 10
         while manager.rpc('status') is None:
@@ -496,9 +532,7 @@ manager.serve()
         with manager.lifecycle():
             pass
     finally:
-        if proc.poll() is None:
-            proc.terminate()
-            proc.wait(timeout=5)
+        finish_supervisor(manager, proc)
 
 
 def test_three_independent_shutdown_waits(manager, tmp_path):
@@ -511,6 +545,7 @@ signal.signal(signal.SIGTERM, finish)
 print("ready", flush=True)
 signal.pause()
 ''')
+    require_clean_host()
     proc = subprocess.Popen([sys.executable, '-c', '''
 import subprocess, sys
 from autot import service_manager as sm
@@ -522,7 +557,7 @@ def launch():
         assert child.stdout.readline() == b"ready\\n"
 manager.launch = launch
 manager.serve()
-''', str(manager.port), str(script)])
+''', str(manager.port), str(script)], start_new_session=True)
     try:
         deadline = time.monotonic() + 10
         while manager.rpc('status') is None:
@@ -536,32 +571,45 @@ manager.serve()
         assert [row['exit_code'] for row in state['services'].values()] == [0, 0, 0]
         assert proc.wait(timeout=5) == 0
     finally:
-        if proc.poll() is None:
-            manager.timeout = 5
-            manager.rpc('stop')
-            proc.wait(timeout=10)
+        finish_supervisor(manager, proc)
+
+
+@contextmanager
+def running_launcher(manager, tmp_path):
+    require_clean_host()
+    launcher = sm.PROJECT_ROOT / 'bin/autot-service'
+    env = dict(os.environ, AUTOT_DASHBOARD_PORT=str(manager.port), HOME=str(tmp_path))
+
+    def run(command):
+        # Let an interrupted client finish handing off the lifecycle lock before teardown.
+        with subprocess.Popen([str(launcher), command, '--timeout', '15'], env=env,
+                              cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True, start_new_session=True) as client:
+            try:
+                stdout, stderr = client.communicate(timeout=90)
+            except BaseException:
+                client.communicate()
+                raise
+            assert client.returncode == 0, stderr
+            return stdout
+
+    try:
+        run('start')
+        yield run
+    finally:
+        if manager.rpc('status') is not None:
+            run('stop')
 
 
 def test_macos_launcher_streamlit_roundtrip(manager, tmp_path):
     # No browser session, app script execution, configured workers or providers.
     from autot.backup import list_backups, verify_backup
-    launcher = sm.PROJECT_ROOT / 'bin/autot-service'
-    env = dict(os.environ, AUTOT_DASHBOARD_PORT=str(manager.port), HOME=str(tmp_path))
-    def run(command):
-        result = subprocess.run([str(launcher), command, '--timeout', '15'], env=env,
-                                cwd=tmp_path, capture_output=True, text=True, timeout=90)
-        assert result.returncode == 0, result.stderr
-        return result.stdout
-    try:
-        run('start')
+    with running_launcher(manager, tmp_path) as run:
         state = manager.rpc('status')
         assert list(state['services']) == ['dashboard']
         assert state['services']['dashboard']['active']
         assert sm.available(manager.port)
         assert 'dashboard: managed active' in run('status')
-    finally:
-        if manager.rpc('status') is not None:
-            run('stop')
     assert not sm.available(manager.port)
     records = list_backups(verify=True)
     assert len(records) == 1 and records[0]['verification'] == 'valid'
@@ -570,6 +618,35 @@ def test_macos_launcher_streamlit_roundtrip(manager, tmp_path):
     assert {'.service-manager/ownership.json', '.service-manager/dashboard.log',
             '.service-manager/manager.lock', '.service-manager/supervisor.lock'} <= inventory
     assert not any(row['path'].startswith('.service-manager/') for row in manifest['files'])
+
+
+@pytest.mark.parametrize('lock', ['manager.lock', 'supervisor.lock'])
+def test_cleanup_preserves_owned_runtime(manager, lock):
+    with sm.exclusive(manager.home / lock):
+        with pytest.raises(RuntimeError, match='Preserved test runtime'):
+            require_released_runtime(manager.root)
+        assert sm.resolve_runtime() == manager.root
+        assert manager.identity()['runtime_device_inode'] == list(manager.root_identity)
+
+
+def test_launcher_refuses_external_service_before_spawning(manager, tmp_path, monkeypatch):
+    monkeypatch.setattr(sm, 'process_candidates', lambda: [999])
+    spawn = Mock(side_effect=AssertionError('Unexpected launcher'))
+    monkeypatch.setattr(subprocess, 'Popen', spawn)
+    with pytest.raises(sm.Refused, match='External'), running_launcher(manager, tmp_path):
+        pytest.fail('Unexpected startup')
+    spawn.assert_not_called()
+
+
+@pytest.mark.parametrize('failure', [AssertionError, KeyboardInterrupt])
+def test_launcher_unwinds_owned_supervisor(manager, tmp_path, failure):
+    with pytest.raises(failure, match='test interrupted'), running_launcher(manager, tmp_path):
+        assert manager.rpc('status')['services']['dashboard']['active']
+        raise failure('test interrupted')
+    assert manager.rpc('status') is None
+    assert not sm.available(manager.port)
+    with sm.exclusive(manager.home / 'supervisor.lock'):
+        pass
 
 
 def test_unavailable_diagnostics(manager, monkeypatch, capsys):
@@ -584,6 +661,7 @@ def test_unavailable_diagnostics(manager, monkeypatch, capsys):
 def test_startup_client_disconnect(manager, tmp_path):
     # The launch descriptor stays locked even after the initiating process closes it.
     release = tmp_path / 'release'
+    require_clean_host()
     with manager.lifecycle():
         proc = subprocess.Popen([sys.executable, '-c', '''
 import sys, time
@@ -595,7 +673,8 @@ def launch():
         time.sleep(.02)
 manager.launch = launch
 manager.serve(int(sys.argv[2]))
-''', str(manager.port), str(manager.lifecycle_fd), str(release)], pass_fds=(manager.lifecycle_fd,))
+''', str(manager.port), str(manager.lifecycle_fd), str(release)], pass_fds=(manager.lifecycle_fd,),
+                            start_new_session=True)
     try:
         deadline = time.monotonic() + 10
         while not manager.socket.exists():
@@ -609,9 +688,8 @@ manager.serve(int(sys.argv[2]))
             manager.stop()
         assert proc.wait(timeout=5) == 0
     finally:
-        if proc.poll() is None:
-            proc.terminate()
-            proc.wait(timeout=5)
+        release.touch()
+        finish_supervisor(manager, proc)
 
 
 def test_late_admission_prevents_completion_despite_valid_backup(manager, monkeypatch):

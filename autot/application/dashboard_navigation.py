@@ -2,7 +2,7 @@
 import streamlit as st
 
 GROUPS = {
-    'WORKSPACE': ('Home', 'Scanner'),
+    'WORKSPACE': ('Home', 'Paper Trading Control Centre', 'Scanner'),
     'TRADING': ('Paper Trading', 'Real Trade Journal', 'Broker / eToro Demo'),
     'INTELLIGENCE': ('Research Laboratory',),
     'SYSTEM': ('Settings', 'System Health / Status'),
