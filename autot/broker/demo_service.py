@@ -5,6 +5,7 @@ import json
 import sqlite3
 from uuid import uuid4
 
+from autot.deployment import local_broker
 from autot.runtime import data_dir
 from autot.paper_trade.ledger import Ledger
 from autot.paper_trade.fill_risk import recheck
@@ -24,6 +25,7 @@ def now():
 
 
 class DemoService:
+    @local_broker
     def __init__(self, client=None, store=None, paper_path=None, *,
                  broker: ExternalBroker | None = None, quotes: QuoteProvider | None = None,
                  resolver: InstrumentResolver | None = None):
@@ -64,6 +66,7 @@ class DemoService:
                             matches.append(dict(scanner_run_id=run_id, opportunity_id=str(index)))
         return matches
 
+    @local_broker
     @coordinated_execution
     def submit(self, paper_trade_id, *, confirmed=False):
         self.client.require_execution(journal=self.store.path, paper=self.paper_path)
@@ -179,6 +182,7 @@ class DemoService:
             return self.store.update(key, dict(broker_status='UNKNOWN' if error.uncertain else 'REJECTED',
                                                rejection_reason=str(error)))
 
+    @local_broker
     def reconcile(self, key):
         record = self.store.get(key)
         result = self.broker.lookup(order_id=record['broker_order_id']) if record['broker_order_id'] else self.broker.lookup(reference_id=record['request_id'])
@@ -213,6 +217,7 @@ class DemoService:
                     'Filled settlement/leverage differs from required underlying X1; review directly in eToro.')
         return self.store.update(key, self.client.clean(changes))
 
+    @local_broker
     @coordinated_execution
     def close(self, key, *, confirmed=False):
         """Close one tracked, fully filled position; never convert SELL into a short."""
@@ -263,6 +268,7 @@ class DemoService:
             return self.store.update(key, dict(close_status='UNKNOWN' if error.uncertain else 'REJECTED',
                                                close_error=str(error)))
 
+    @local_broker
     def reconcile_close(self, key):
         record = self.store.get(key)
         if not record.get('close_order_id'):

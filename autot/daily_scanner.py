@@ -12,6 +12,7 @@ import threading
 import time as monotonic_time
 from zoneinfo import ZoneInfo
 
+from autot.deployment import require_operation, startup_status
 from autot.application.scan_store import ScanStore, stamp
 from autot.paper_trade.locking import database_lock, MonitorAlreadyRunning, lock_path
 from autot.paper_trade.sessions import MARKETS, SessionCalendar
@@ -73,6 +74,7 @@ def schedule_key(request, session):
 
 def execute_scan(request, diagnostics, on_stage):
     """Only composition here: all download, analysis and ranking remain authoritative."""
+    require_operation()
     from autot.application.scanner_service import run_scan
     from autot.market_data.market_data_manager import MarketDataManager
     from autot.performance.performance_tracker import PerformanceTracker
@@ -125,11 +127,13 @@ def execute_scan(request, diagnostics, on_stage):
 class DailyScanner:
     def __init__(self, store=None, *, executor=execute_scan, state=load_state,
                  clock=lambda: datetime.now(timezone.utc), stop=None):
+        require_operation()
         self.store = store or ScanStore()
         self.executor, self.state, self.clock = executor, state, clock
         self.stop = stop if stop is not None else threading.Event()
 
     def notify(self, run):
+        require_operation()
         from autot.notifications import enqueue, deliver
         kinds = {'SUCCESS': 'COMPLETED', 'PARTIAL': 'PARTIAL', 'FAILED': 'FAILED'}
         if run['trigger_type'] != 'SCHEDULED' or run['status'] not in kinds:
@@ -146,6 +150,7 @@ class DailyScanner:
 
     def recover(self):
         """Recover only while holding the same lock used for the entire worker life."""
+        require_operation()
         try:
             with database_lock(self.store.path, 'scan', blocking=False):
                 return self._recover_locked()
@@ -169,6 +174,7 @@ class DailyScanner:
         return recovered
 
     def work(self, run):
+        require_operation()
         with database_lock(self.store.path, 'scan', blocking=False):
             self._recover_locked()
             run = self.store.get(run['scan_run_id'])
@@ -230,6 +236,7 @@ class DailyScanner:
             return run
 
     def once(self, request=None):
+        require_operation()
         request = request or request_from_state(self.state())
         with database_lock(self.store.path, 'submission', blocking=False):
             self.recover()
@@ -243,6 +250,7 @@ class DailyScanner:
     def cycle(self):
         # Share admission with manual submissions. A busy worker is normal:
         # leave the scheduled slot unconsumed and retry on the next cycle.
+        require_operation()
         try:
             with database_lock(self.store.path, 'submission', blocking=False):
                 if active(self.store.path, 'scan'):
@@ -285,6 +293,7 @@ class DailyScanner:
         return self.work(run)
 
     def run(self):
+        require_operation()
         with database_lock(self.store.path, 'scheduler', blocking=False):
             try:
                 try:
@@ -379,6 +388,7 @@ def read_status():
 
 def launch(request):
     """Persist submission before detached launch. No UI worker threads or shell."""
+    require_operation()
     store = ScanStore()
     with database_lock(store.path, 'submission', blocking=False):
         scanner = DailyScanner(store=store)
@@ -409,6 +419,9 @@ def main(argv=None):
     group.add_argument('--status', action='store_true')
     group.add_argument('--job', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    blocked = startup_status(diagnostic=args.status)
+    if blocked is not None:
+        return blocked
     logging.basicConfig(level=logging.INFO)
     if args.status:
         print(json.dumps(read_status(), indent=2))

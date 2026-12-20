@@ -9,6 +9,7 @@ import time
 from uuid import uuid4
 
 import requests
+from autot.deployment import local_broker, require_local_broker
 from autot.runtime_coordination import coordinated_request
 
 
@@ -36,6 +37,7 @@ class Config:
             raise BrokerError('Invalid eToro timeout/retry settings.')
 
     @classmethod
+    @local_broker
     def from_env(cls):
         try:
             return cls(os.getenv('ETORO_API_KEY', ''), os.getenv('ETORO_USER_KEY', ''),
@@ -53,6 +55,7 @@ class Config:
 
 
 class Client:
+    @local_broker
     def __init__(self, config=None, *, session=None, sleep=time.sleep, execution_binding=None):
         self.config = config or Config.from_env()
         self.session = session or requests.Session()
@@ -62,6 +65,7 @@ class Client:
         self.execution_binding = execution_binding or ExecutionBinding.capture(
             mode=self.config.mode, account_id=self.config.account_id)
 
+    @local_broker
     def require_execution(self, *, journal=None, paper=None):
         from pathlib import Path
         from autot.broker.identity import ExecutionBinding
@@ -126,6 +130,7 @@ class Client:
         # configured key. Prefer the operation/status-only diagnostic if unsure.
         return '' if any(key in detail for key in secrets) else detail
 
+    @local_broker
     @coordinated_request
     def request(self, method, path, *, params=None, payload=None, request_id=None):
         if self.config.mode != 'demo' or not self.config.configured:
@@ -145,6 +150,8 @@ class Client:
         }.get(path, 'api_request')
         attempts = 1 if mutation else self.config.retries + 1
         for attempt in range(attempts):
+            # A cached client can resume a retry after the launch environment changes.
+            require_local_broker()
             headers = {'x-api-key': self.config.api_key, 'x-user-key': self.config.user_key,
                        'x-request-id': request_id or str(uuid4()), 'Content-Type': 'application/json'}
             try:

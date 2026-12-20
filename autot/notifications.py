@@ -8,6 +8,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
+from autot.deployment import require_operation, startup_status
 from autot.paper_trade.locking import database_lock
 from autot.settings.store import SettingsStore
 
@@ -69,6 +70,7 @@ def health(db, scope, failed, key, prefix, payload, created_at):
 
 def project(ledger):
     """Projection and checkpoint commit together; audit remains authoritative on failure."""
+    require_operation()
     with ledger.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         checkpoint = db.execute('SELECT * FROM notification_checkpoint').fetchone()
@@ -175,6 +177,7 @@ def configuration():
 
 
 def deliver(ledger, *, settings=None, channel=None, clock=now, limit=100, blocking=True):
+    require_operation()
     config = settings if settings is not None else configuration()
     if not config.notifications_enabled:
         return 0
@@ -221,6 +224,7 @@ def deliver(ledger, *, settings=None, channel=None, clock=now, limit=100, blocki
 
 def process(ledger):
     """Best-effort boundary: never propagate notification failures to trading callers."""
+    require_operation()
     try:
         project(ledger)
         return deliver(ledger, blocking=False)
@@ -253,6 +257,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--once', action='store_true')
     args = parser.parse_args(argv)
+    blocked = startup_status()
+    if blocked is not None:
+        return blocked
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     if not configuration().notifications_enabled:
         LOGGER.info('Notifications disabled')

@@ -1,4 +1,5 @@
 """Documented demo routes only. Transport acceptance never implies execution."""
+from autot.deployment import local_broker
 from .client import BrokerError
 from autot.runtime_coordination import coordinated_execution
 from autot.utils.financial_validation import decimal_value as D
@@ -10,12 +11,14 @@ class EtoroDemoBroker:
     def __init__(self, client):
         self.client = client
 
+    @local_broker
     def account(self):
         return self.client.request('GET', '/api/v1/trading/info/demo/pnl')['clientPortfolio']
 
     def positions(self):
         return self.account().get('positions', [])
 
+    @local_broker
     @coordinated_execution
     def close_position(self, position_id, instrument_id, *, request_id, confirmed):
         self.client.require_execution()
@@ -27,17 +30,20 @@ class EtoroDemoBroker:
             f'/api/v1/trading/execution/demo/market-close-orders/positions/{position_id}',
             payload={'InstrumentID': instrument_id}, request_id=request_id)
 
+    @local_broker
     def lookup_close(self, order_id):
         if type(order_id) is not int or order_id <= 0:
             raise BrokerError('Invalid close order ID.')
         return self.client.request('GET', f'/api/v1/trading/info/demo/close-orders/{order_id}')
 
+    @local_broker
     def lookup(self, *, order_id=None, reference_id=None):
         if (order_id is None) == (reference_id is None):
             raise BrokerError('Exactly one order/reference ID is required.')
         return self.client.request('GET', '/api/v2/trading/info/demo/orders:lookup',
             params={'orderId': order_id} if order_id is not None else {'referenceId': reference_id})
 
+    @local_broker
     def require_underlying(self, instrument_id):
         data = self.client.request('POST', '/api/v2/trading/info/demo/eligibility',
                                    payload={'instrumentIds': [instrument_id], 'currency': 'USD'})
@@ -58,6 +64,7 @@ class EtoroDemoBroker:
                     settlementType='real', stopLossType='fixed',
                     stopLossRate=float(D(stop, positive=True)), takeProfitRate=float(D(target, positive=True)))
 
+    @local_broker
     @coordinated_execution
     def submit(self, payload, *, request_id, confirmed):
         self.client.require_execution()

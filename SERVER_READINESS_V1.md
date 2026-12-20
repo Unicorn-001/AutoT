@@ -201,3 +201,165 @@ The checkout storage metadata fingerprint was unchanged. A Python 3.12
 grammar screen of 306 application and test files passed on this interpreter.
 The shell examples passed Bash syntax checks. Neither a Linux host nor a
 Python 3.12 interpreter was available for the target rehearsal.
+
+## Phase 2B — Server diagnostics and operational refusal
+
+**No server startup is authorised.** A pass evaluates a local runtime at one
+point in time. Phase 2B has no activation command, token, flag or override.
+This section supersedes Phase 2A's prospective startup steps for the server
+profile. Rehearse only the diagnostic surface with synthetic data until Phase 2C.
+
+### Profile and trust boundary
+
+`autot/deployment.py` is the common policy for launchers, application code,
+preflight and broker boundaries. Use the following exact values.
+
+| Launch environment | Behaviour |
+|---|---|
+| No deployment markers, or only `AUTOT_DEPLOYMENT_PROFILE=local` | Existing local behaviour, including the Mac service manager and existing broker quarantine |
+| `AUTOT_DEPLOYMENT_PROFILE=server-paper-only` | Server restrictions apply, even if paths or credentials are invalid |
+| `AUTOT_SERVER_REQUIRED=1` | Independently requires the exact server profile. Missing, empty and local profiles fail |
+| Other values or unsupported markers under `AUTOT_SERVER`, `AUTOT_DEPLOYMENT`, `AUTOT_ACTIVATION` or `AUTOT_PAPER_ONLY` | Invalid configuration. No operational startup or broker access |
+
+A trusted server launcher must set the requirement independently of the
+profile file. The example in `ops/autot.env.example` shows the complete desired
+environment. Existing units were not installed or hardened. Do not deploy
+old environment files or enable units. If an operator removes **all** markers,
+the process has the same inputs as a local launch. Paths, platform and saved
+PIDs never establish server intent. Protect the launcher, environment, files
+and user account independently. Neither the profile nor the Python guards
+constrain an attacker who controls the host, interpreter or application code.
+
+### Offline preflight
+
+Use an isolated, already provisioned test runtime, an existing separate
+backup directory and a clean environment. Substitute canonical absolute paths
+for both example directories. No provider or broker connectivity is needed.
+
+```bash
+env -i PATH="$PATH" HOME="$HOME" PYTHONDONTWRITEBYTECODE=1 \
+  AUTOT_SERVER_REQUIRED=1 AUTOT_DEPLOYMENT_PROFILE=server-paper-only \
+  AUTOT_DATA_DIR=/srv/autot-rehearsal/runtime \
+  AUTOT_BACKUP_DIR=/srv/autot-rehearsal/backups \
+  venv/bin/python -m autot.ops server-preflight
+```
+
+The command always requires a server profile. Exit 0 means preflight passed.
+Exit 1 means refusal. JSON includes `profile`, `passed`, `activation_authorized`,
+`broker_execution_allowed` and ordered `checks`. Both authority fields are
+always false. Each check has an `id`, `status` (passed, advisory or failed),
+`reason` and `guidance`. Inspect the first failure, correct the cause offline
+and repeat. Unreached checks have no result. Unexpected failures produce
+static text without exception payloads, supplied paths or credential values.
+
+`autot/application/server_preflight.py` checks the following prerequisites.
+
+1. Explicit, distinct, non-nested directories outside the checkout. Reject
+   fallback storage, aliases, symlinks, special files, missing paths and
+   insufficient permission evidence. Access and mode bits cannot prove free
+   space, future writes or continuing ownership.
+2. The existing runtime inventory defines required stores, optional stores
+   and known cache exclusions. Validate optional stores when present and
+   reject orphan sidecars, unexpected broker history loss and unclassified
+   databases. A completely absent optional feature with no surviving evidence
+   cannot be distinguished from one never enabled. Compare against the
+   authoritative source inventory during a later migration.
+3. Use SQLite URI `mode=ro` with integrity and foreign-key checks, schema
+   checks, current user versions, saved profiles and revision validation.
+   An initialized account may have zero trades. A no-op settings save may
+   have no revision. Missing schemas and invalid saved configurations fail.
+   No constructors, migrations, repairs, lock removal or write probes run.
+4. Verify existing identity witnesses and recovery restrictions. Use recovery
+   diagnostics and nonblocking local lock evidence. Interrupted work without
+   a conflicting owner is advisory. Never clear a run or retry a consumed
+   slot during inspection. An inconsistent or moved binding requires review.
+
+SQLite reads include committed WAL frames. SQLite may create transient WAL
+or shared-memory sidecars and update shared reader state. Validation never
+uses immutable reads for active stores, checkpoints the WAL or deletes
+sidecars. Individual reads are not a coordinated snapshot across stores.
+Repeat validation under controlled conditions if the runtime is changing.
+
+### Entry points and recovery
+
+| Path | Server behaviour |
+|---|---|
+| Streamlit | Diagnostic Control Centre only, before workspace dispatch or runtime initialization. Failed checks show sanitized reasons and refresh. A pass also permits read-only scanner and health evidence |
+| Scanner, detached job, manual submission, paper monitor, notification worker, legacy main and Mac manager | Refuse operational work before launch, initialization or provider requests |
+| `ops status`, `ops check`, scanner and paper `--status` | Return server diagnostics without starting work |
+| `ops validate` | Always nonzero in server mode, even on a preflight pass. Never use preflight alone as a service admission check |
+| `ops backup`, pruning and broker adoption | Refused in server mode |
+| Explicit backup verification, listing and isolated restore | Existing recovery operations remain separate from operational startup. Valid deployment paths are required. A damaged source database need not pass preflight to verify a backup |
+
+Use recovery commands only with operator authorisation. Existing restore
+protections require an unused destination and retain broker quarantine.
+A restored copy has no activation authority. Preflight itself never restores
+or creates anything. No changes were made to trading calculations or to the
+unconditional execution denial in `autot/broker/recovery.py`.
+
+### Broker boundary
+
+Remove all `ETORO_`, `ALPACA_`, `APCA_` and `AUTOT_BROKER_` variables, including
+empty placeholders, from server environments. Configuration checks inspect
+variable names. The legacy dotenv loader is guarded before import. Keep
+developer environment files and Streamlit secrets off the server. No secrets
+are needed. The server has no broker workspace, client creation, account or
+quote access, demo or live execution, position closure or identity adoption.
+The transport guard applies even to an existing client. Local historical
+evidence and existing execution quarantine remain intact. Future internal
+paper operations and ordinary market data require separate activation.
+
+### Phase 2C entry criteria and remaining blockers
+
+Independently review the policy, redaction, WAL and recovery tests, verify
+local regression compatibility and confirm the inactive default. Keep this
+phase's operational refusal until an independently reviewed replacement is
+available. Phase 2C must address trusted host-local activation outside copied
+data, inactive restores, explicit source fencing, destination checks and safe
+rollback. Two hosts with independent copies can both pass these local checks.
+
+Ubuntu and Python 3.12 acceptance, authoritative runtime identification,
+private access, independent recovery, capacity testing and Phase 2D maintenance
+coordination remain open. No server provisioning or cutover is part of this phase.
+
+### Phase 2B local validation
+
+On macOS arm64, Python 3.14.5, all 92 new tests passed. The final focused
+run passed 582 tests in 40.84 seconds. The complete offline run passed 2,427
+tests in 75.60 seconds, up from 2,335. Both runs had zero failures and zero
+skips. Tests used isolated homes, runtime and backup directories, synthetic
+stores and inert loopback launcher fixtures. The final process check found no
+remaining test workers. Live operator data was excluded from verification.
+Ubuntu, Python 3.12 and cross-host operation remain unverified.
+
+### Phase 2B independent safety review
+
+The trusted launcher must establish `AUTOT_SERVER_REQUIRED=1` independently
+of the profile file and ensure the effective child environment retains it.
+The checked-in systemd templates currently rely on the environment file.
+An older file containing only directory settings still selects local behaviour.
+The example is documentation, not enforcement. Keep these units disabled
+until the launch contract and activation controls are reviewed and tested.
+
+The review added checks at broker retry and cached worker boundaries. Server
+Control Centre scan status now comes from an allowlisted snapshot on refresh.
+The local interactive progress fragment remains unchanged. Preflight checks
+the exact ordered columns and non-partial uniqueness of the trade intent
+index. Server backup listing and verification expose verification outcomes
+without raw manifest fields or per-set errors. Use an absolute canonical
+restore destination outside the checkout, configured backup repository and
+live data. Existing source and destination checks and quarantine still apply.
+
+The server profile covers supported application and worker entry points.
+It is not a sandbox for arbitrary Python, developer utilities or independent
+research scripts. Keep historical import, offline simulations and benchmarks
+out of the service launch environment. The paper calendar recovery proposal
+CLI is a separate read-only operator tool. Do not expose it as a dashboard
+or service endpoint.
+
+After the safety corrections, all 15 new acceptance cases passed. The focused
+run passed 597 tests in 42.99 seconds. The full offline suite passed 2,442 in
+79.31 seconds with zero failures and zero skips on macOS arm64, Python 3.14.5.
+An additional 59-test in-process check recorded zero Python socket connection,
+send or DNS attempts under the review hook. The hook did not cover subprocesses
+or native transports. These results do not establish Ubuntu acceptance.

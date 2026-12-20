@@ -5,6 +5,7 @@ from decimal import Decimal
 import re
 import time
 
+from autot.deployment import local_broker
 from autot.market_data.quote import Quote
 from autot.utils.financial_validation import decimal_value as D
 from .client import BrokerError
@@ -50,6 +51,7 @@ class Resolver:
     def __init__(self, client, *, ttl=3600):
         self.client, self.ttl, self.cache = client, ttl, {}
 
+    @local_broker
     def resolve(self, symbol):
         symbol = symbol.strip().upper()
         if not re.fullmatch(r'[A-Z][A-Z0-9.-]{0,14}', symbol):
@@ -71,6 +73,7 @@ class Resolver:
         self.cache[symbol] = (time.monotonic(), item)
         return dict(item)
 
+    @local_broker
     def require_us_stock(self, instrument):
         exchanges = self.client.request('GET', '/api/v1/market-data/exchanges').get('exchangeInfo', [])
         names = {e['exchangeID']: e['exchangeDescription'].strip().upper() for e in exchanges}
@@ -83,6 +86,7 @@ class EtoroQuoteProvider:
     def __init__(self, client, resolver=None):
         self.client, self.resolver = client, resolver or Resolver(client)
 
+    @local_broker
     def quote(self, symbol, side='BUY'):
         if side not in ('BUY', 'SELL'):
             raise BrokerError('Invalid quote side.')

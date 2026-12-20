@@ -401,7 +401,15 @@ def list_backups(output=None, *, verify=False):
 
 def restore_backup(path, destination):
     """Restore only to a new directory; never replace any live data or lock inode."""
+    from autot import deployment
     from autot.daily_scanner import active
+    if not deployment.local():
+        config = deployment.configuration()
+        target = Path(destination)
+        # mkdir(parents=True) can create ancestors before traversing '..'.
+        if (not target.is_absolute() or target.resolve() != target
+                or target.is_relative_to(config.backups) or target.is_relative_to(PROJECT_ROOT)):
+            raise BackupError('Server restore requires a canonical destination outside backups and code.')
     destination = Path(destination).expanduser().absolute()
     if any(p.is_symlink() for p in [destination, *destination.parents]):
         raise BackupError('Unsafe symlink in restore destination')

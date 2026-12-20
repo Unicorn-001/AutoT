@@ -3,6 +3,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from autot import deployment
 from autot.application import control_centre as reader
 from autot.application.dashboard_components import count, mapping, shown, timestamp
 
@@ -197,15 +198,48 @@ def worker_card(key, service, checked_at):
             st.warning(label + ' recorded incomplete results or warnings. Inspect provider availability and monitoring diagnostics.')
 
 
+def deployment_evidence():
+    """Only preflight-approved paths may reach the existing diagnostic readers."""
+    if deployment.local():
+        st.caption('Local operation · Server preflight not requested · Broker execution blocked')
+        return True
+
+    from autot.application.server_preflight import preflight
+    evidence = preflight()
+    profile = ('Server paper-only operation' if evidence['profile'] == deployment.SERVER
+               else 'Invalid or unavailable deployment configuration')
+    st.text(profile)
+    st.warning('Broker execution blocked. Server activation not yet authorised. Diagnostics only.')
+    st.text('Preflight passed' if evidence['passed'] else 'Preflight failed')
+    for check in evidence['checks']:
+        if check['status'] != 'passed':
+            st.text(f"{check['id']} · {check['reason']} {check['guidance']}")
+    return evidence['passed']
+
+
 def render_control_centre():
     st.header('Paper Trading Control Centre')
     with st.container(horizontal=True, vertical_alignment='center'):
         st.button('Refresh Control Centre', key='control_refresh')
+    if not deployment_evidence():
+        return
+    with st.container():
         status = reader.observe()
+        if not deployment.local():
+            # Reuse the verified snapshot. The operational progress fragment
+            # polls independently and interpolates arbitrary stored values.
+            scanner = mapping(status.get('scanner'))
+            last = scanner.get('last_run')
+            scan = enum(mapping(last).get('status'), ('RUNNING', 'QUEUED', 'FAILED', 'SUCCESS', 'PARTIAL', 'NO_WORK'))
+            if scanner.get('unavailable'):
+                scan = 'Unavailable'
+            elif 'last_run' in scanner and last is None:
+                scan = 'Idle'
+            st.caption('Scan status: ' + scan)
         identity = reader.identity()
         runtime = Path(identity['runtime'])
         st.text(f"Runtime: {runtime.name or runtime.anchor} · Observed: {timestamp(status.get('checked_at'))}")
-    st.caption('Read-only snapshot. Refresh or return to update. Deployment role is unavailable.')
+    st.caption('Read-only snapshot. Refresh or return to update.')
     with st.expander('Technical information'):
         st.text('Active runtime directory: ' + identity['runtime'])
         st.text('Checkout: ' + identity['checkout'])

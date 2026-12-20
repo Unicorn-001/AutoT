@@ -13,6 +13,7 @@ from pathlib import Path
 import sqlite3
 from uuid import UUID, uuid4
 
+from autot.deployment import local_broker
 from autot.runtime import data_dir
 
 IDENTITY_FILES = ('runtime_identity.json', 'broker/identity.json')
@@ -111,6 +112,7 @@ def validate_binding(binding):
     return record
 
 
+@local_broker
 def adopt_legacy(binding, *, operator, confirmed=False):
     """Explicit local adoption into BLOCKED inspection state; never invent history.
 

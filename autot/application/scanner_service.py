@@ -34,6 +34,8 @@ def run_scan(
     changing return keys or existing callbacks. Missing loader entries have an
     unverified cause; the batch loader does not expose individual rejections.
     """
+    from autot.deployment import require_operation
+    require_operation()
     from autot.settings.store import SettingsStore
     from autot.settings.context import bind_analysis
     settings_state = settings_state or SettingsStore().load()

@@ -6,6 +6,10 @@ from autot.broker.demo_service import DemoService, compare
 
 
 def render_broker():
+    from autot.deployment import local
+    if not local():
+        st.warning('External broker access is blocked by deployment policy.')
+        return
     st.header('Broker / eToro Demo')
     st.warning('DEMO ONLY — simulated funds. Real-money execution is disabled in V1.')
     try:

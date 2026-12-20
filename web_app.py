@@ -26,6 +26,13 @@ LOGGER = logging.getLogger(__name__)
 def main():
     st.set_page_config(page_title="AutoT", layout="wide")
 
+    from autot.deployment import local
+    if not local():
+        # Diagnostic-only surface. Never dispatch a saved workspace or initialize stores.
+        from autot.application.control_centre_display import render_control_centre
+        render_control_centre()
+        return
+
     workspace = render_navigation()
     if workspace == 'Paper Trading Control Centre':
         from autot.application.control_centre_display import render_control_centre

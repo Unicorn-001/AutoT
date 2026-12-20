@@ -10,7 +10,7 @@ from autot.application.system_health import snapshot
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('status', 'check', 'validate', 'backup',
+    parser.add_argument('command', choices=('server-preflight', 'status', 'check', 'validate', 'backup',
         'list-backups', 'verify-backup', 'restore', 'prune-backups', 'adopt-broker-identity'))
     parser.add_argument('backup_path', nargs='?')
     parser.add_argument('--output', help='Backup repository (default AUTOT_BACKUP_DIR or sibling of data directory)')
@@ -26,6 +26,22 @@ def main(argv=None):
     parser.add_argument('--operator', help='Operator identity recorded in the adoption audit')
     parser.add_argument('--confirm-adoption', action='store_true', help='Record legacy identity without authorizing execution')
     args = parser.parse_args(argv)
+    from autot import deployment
+    if args.command == 'server-preflight':
+        from autot.application.server_preflight import preflight
+        result = preflight()
+        print(json.dumps(result, indent=2))
+        return int(not result['passed'])
+    if not deployment.local():
+        if args.command not in ('verify-backup', 'list-backups', 'restore'):
+            return deployment.startup_status(diagnostic=args.command in ('status', 'check'))
+        # Offline recovery remains separate from operational admission. A broken
+        # source store must not prevent verification or an isolated restore.
+        try:
+            deployment.configuration()
+        except (OSError, ValueError):
+            print(json.dumps({'error': 'Invalid server recovery configuration.'}))
+            return 1
     if args.command == 'adopt-broker-identity':
         from autot.broker.identity import ExecutionBinding, adopt_legacy
         import sqlite3
@@ -56,10 +72,19 @@ def main(argv=None):
                     result = backup.restore_backup(args.backup_path, args.destination)
                 else:
                     result = backup.verify_backup(args.backup_path)
+            failed = args.command == 'list-backups' and any(r['verification'] == 'invalid' for r in result)
+            if not deployment.local():
+                # Do not return untrusted manifest content, paths or raw per-set errors.
+                if args.command == 'verify-backup':
+                    result = {'verification': 'valid'}
+                elif args.command == 'list-backups':
+                    result = [dict(verification=row['verification']) for row in result]
+                else:
+                    result = {key: result[key] for key in ('broker_execution', 'services_started')}
             print(json.dumps(result, indent=2))
-            return int(args.command == 'list-backups' and any(r['verification'] == 'invalid' for r in result))
+            return int(failed)
         except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as error:
-            print(json.dumps({'error': str(error)}))
+            print(json.dumps({'error': str(error) if deployment.local() else 'Offline recovery failed.'}))
             return 1
     report = snapshot(integrity=args.command != 'status')
     recovery = report['recovery']

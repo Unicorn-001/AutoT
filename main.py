@@ -335,6 +335,10 @@ def save_results_to_csv(results: list[dict], file_path: str, metadata: dict) -> 
 
 
 def main() -> None:
+    from autot.deployment import startup_status
+    blocked = startup_status()
+    if blocked is not None:
+        raise SystemExit(blocked)
     application_start_time = time.perf_counter()
     print_stage("AutoT started")
 

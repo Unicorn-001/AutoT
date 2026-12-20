@@ -8,6 +8,9 @@ Purpose:
 
 import os
 
+from autot.deployment import require_local_broker
+
+require_local_broker()
 from dotenv import load_dotenv
 
 
@@ -27,6 +30,7 @@ def validate_alpaca_settings() -> None:
     Validate Alpaca paper trading settings.
     """
 
+    require_local_broker()
     if not ALPACA_API_KEY:
         raise ValueError("ALPACA_API_KEY is missing in .env file.")
 

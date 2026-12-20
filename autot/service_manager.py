@@ -16,6 +16,7 @@ import time
 from urllib.request import ProxyHandler, build_opener
 import webbrowser
 
+from autot.deployment import require_operation, startup_status
 from autot.runtime import PROJECT_ROOT
 from autot.runtime_coordination import runtime_lock
 
@@ -158,6 +159,7 @@ def owns_listener(child, port):
 
 class Manager:
     def __init__(self, root, port=DEFAULT_PORT, timeout=60):
+        require_operation()
         self.root, self.port, self.timeout = root, port, timeout
         self.home = root / '.service-manager'
         private_directory(self.home)
@@ -258,6 +260,7 @@ class Manager:
             raise Refused('Service validation failed: ' + service)
 
     def launch(self):
+        require_operation()
         r = report()
         require_valid(r)
         if process_candidates() or any(v['held'] for v in r['recovery']['locks'].values()):
@@ -374,6 +377,7 @@ class Manager:
         return {'backup': result['path']}
 
     def serve(self, launch_fd=None):
+        require_operation()
         with exclusive(self.home / 'supervisor.lock'):
             # Only the lifetime lock owner may replace a stale socket (never service locks).
             if self.socket.exists():
@@ -439,6 +443,7 @@ class Manager:
                         return
 
     def start(self):
+        require_operation()
         if self.rpc('status') is not None:
             raise Refused('Supervisor already exists; inspect status or use safe restart.')
         require_valid(report())
@@ -451,6 +456,7 @@ class Manager:
         return self.spawn_supervisor()
 
     def spawn_supervisor(self):
+        require_operation()
         supervisor = subprocess.Popen([sys.executable, '-m', 'autot.service_manager', '_supervise',
                           '--launch-fd', str(self.lifecycle_fd),
                           '--port', str(self.port), '--timeout', str(self.timeout)],
@@ -549,6 +555,9 @@ def main(argv=None):
     parser.add_argument('--service', choices=('manager', 'dashboard', 'paper', 'scanner'), default='manager')
     parser.add_argument('--lines', type=int, default=50)
     args = parser.parse_args(argv)
+    blocked = startup_status()
+    if blocked is not None:
+        return blocked
     try:
         if not 1024 <= args.port <= 65535 or not 0 < args.timeout <= 600 or not 1 <= args.lines <= 1000:
             raise Refused('Invalid port, timeout or log line limit.')

@@ -11,6 +11,7 @@ import sqlite3
 import threading
 import time
 
+from autot.deployment import require_operation, startup_status
 from autot.paper_trade.intraday import YahooIntradayProvider
 from autot.paper_trade.ledger import Ledger
 from autot.paper_trade.locking import MonitorAlreadyRunning, database_lock, monitor_active
@@ -90,11 +91,13 @@ class PaperMonitor:
         self.stop = stop if stop is not None else threading.Event()
 
     def heartbeat(self, phase, next_run=None):
+        require_operation()
         self.service.ledger.monitor_heartbeat(dict(
             heartbeat=self.clock().isoformat(), pid=os.getpid(), phase=phase,
             next_expected_run=next_run.isoformat() if next_run else None))
 
     def cycle(self):
+        require_operation()
         LOGGER.info('Paper monitor cycle started')
         self.heartbeat('UPDATING')
         try:
@@ -110,6 +113,7 @@ class PaperMonitor:
         return run
 
     def run(self, *, once=False):
+        require_operation()
         config = self.settings()
         if not config.paper_monitor_enabled:
             LOGGER.info('Paper monitor disabled; enable it in Monitoring settings')
@@ -158,6 +162,9 @@ def main(argv=None):
     group.add_argument('--once', action='store_true', help='One scheduled pass (requires enabled setting)')
     group.add_argument('--status', action='store_true', help='Read-only JSON status')
     args = parser.parse_args(argv)
+    blocked = startup_status(diagnostic=args.status)
+    if blocked is not None:
+        return blocked
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     if args.status:
         print(json.dumps(read_status(), indent=2))

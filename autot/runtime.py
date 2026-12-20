@@ -37,6 +37,8 @@ def configure_certificates():
 
 def initialize_runtime():
     """Create/probe scan storage. A read-only host must set AUTOT_DATA_DIR."""
+    from autot.deployment import require_operation
+    require_operation()
     configure_certificates()
     root = data_dir()
     for path in (root, root / "yfinance_cache", root / "universe_cache"):
