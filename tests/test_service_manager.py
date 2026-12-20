@@ -20,8 +20,8 @@ from tests.test_backup import stores
 
 @pytest.fixture(autouse=True)
 def isolated_runtime_data(monkeypatch):
-    # Darwin Unix sockets require a short pathname, independent of pytest's base directory.
-    directory = Path(tempfile.mkdtemp(prefix='asm-', dir='/private/tmp'))
+    # Resolve the POSIX short temp root before comparing child and parent identities.
+    directory = Path(tempfile.mkdtemp(prefix='asm-', dir=Path('/tmp').resolve()))
     root = directory / 'runtime'
     monkeypatch.setenv('AUTOT_DATA_DIR', str(root))
     try:
@@ -84,6 +84,13 @@ def quiet(monkeypatch, healthy):
     monkeypatch.setattr(sm, 'process_candidates', lambda owned=(): [])
     monkeypatch.setattr(sm, 'available', lambda port: False)
     return healthy
+
+
+def test_short_private_paths(manager):
+    assert manager.root.is_absolute() and manager.root == manager.root.resolve()
+    assert manager.root.parent.stat().st_mode & 0o777 == 0o700
+    assert manager.socket.parent.stat().st_mode & 0o777 == 0o700
+    assert len(os.fsencode(manager.socket)) < 104  # Darwin's smaller sun_path
 
 
 def test_runtime_resolution(manager, stores):
@@ -601,8 +608,19 @@ def running_launcher(manager, tmp_path):
             run('stop')
 
 
-def test_macos_launcher_streamlit_roundtrip(manager, tmp_path):
-    # No browser session, app script execution, configured workers or providers.
+def test_launcher_streamlit_roundtrip(manager, tmp_path, monkeypatch):
+    # Exercise the real launcher and listener with an inert script, never the dashboard.
+    require_clean_host()  # Check the original checkout before changing fixture identity.
+    checkout = tmp_path / 'fixture-checkout'
+    (checkout / 'bin').mkdir(parents=True)
+    shutil.copy2(sm.PROJECT_ROOT / 'bin/autot-service', checkout / 'bin')
+    for source in (sm.PROJECT_ROOT / 'autot').rglob('*.py'):
+        target = checkout / source.relative_to(sm.PROJECT_ROOT)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+    (checkout / 'venv').symlink_to(sys.prefix, target_is_directory=True)
+    (checkout / 'web_app.py').write_text('# Offline listener fixture only\n')
+    monkeypatch.setattr(sm, 'PROJECT_ROOT', checkout.resolve())
     from autot.backup import list_backups, verify_backup
     with running_launcher(manager, tmp_path) as run:
         state = manager.rpc('status')

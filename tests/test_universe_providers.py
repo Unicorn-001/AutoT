@@ -8,7 +8,7 @@ import requests
 
 from autot.market_data.symbols import normalize_market_data_symbol
 from autot.universe.nasdaq_provider import (
-    DEFAULT_CACHE_DIR, PROJECT_ROOT, NasdaqTraderProvider, UniverseLoadError,
+    PROJECT_ROOT, NasdaqTraderProvider, UniverseLoadError,
     parse_directory,
 )
 from autot.universe.providers import CustomCSVProvider, ProviderUniverseLoader, UploadedCSVProvider
@@ -197,7 +197,8 @@ def test_partial_refresh_does_not_overwrite_cache(tmp_path, http):
 
 def test_paths_are_independent_of_cwd(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    assert NasdaqTraderProvider().cache_dir == DEFAULT_CACHE_DIR
+    monkeypatch.delenv("AUTOT_DATA_DIR", raising=False)
+    assert NasdaqTraderProvider().cache_dir == PROJECT_ROOT / "data_storage" / "universe_cache"
     assert NasdaqTraderProvider("custom/cache").cache_dir == PROJECT_ROOT / "custom/cache"
 
 

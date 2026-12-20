@@ -1,0 +1,4 @@
+-r runtime.in
+pytest==9.1.1
+# Only the offline resource benchmarks use psutil.
+psutil==7.2.2

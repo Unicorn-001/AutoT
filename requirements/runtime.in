@@ -1,0 +1,17 @@
+# Direct server inputs and compatibility-sensitive pins, not a transitive lock.
+beautifulsoup4==4.15.0
+certifi==2026.5.20
+curl_cffi==0.15.0
+exchange_calendars==4.13.4
+# pandas Styler in the paper dashboard
+Jinja2==3.1.6
+numpy==2.4.6
+packaging==26.2
+pandas==3.0.3
+peewee==4.0.8
+pydantic==2.13.4
+requests==2.34.2
+streamlit==1.65.0
+ta==0.11.0
+tzdata==2026.2
+yfinance==1.4.1

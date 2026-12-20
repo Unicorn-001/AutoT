@@ -45,10 +45,16 @@ else:
     assert "peewee unable to open database file" in output
 
 
-def test_absolute_default_path_is_independent_of_cwd(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    assert yfinance_cache.CACHE_DIR == ROOT / "data_storage" / "yfinance_cache"
-    assert yfinance_cache.CACHE_DIR.is_absolute()
+def test_absolute_default_path_is_independent_of_cwd(tmp_path):
+    # Exercise the import-time default even when the suite has a runtime override.
+    run_isolated("""
+import os
+os.environ.pop("AUTOT_DATA_DIR", None)
+from autot.runtime import PROJECT_ROOT
+from autot.market_data.yfinance_cache import CACHE_DIR
+assert CACHE_DIR == PROJECT_ROOT / "data_storage" / "yfinance_cache"
+assert CACHE_DIR.is_absolute()
+""", tmp_path)
 
 
 def test_environment_override_creates_cache_outside_source_tree(tmp_path):

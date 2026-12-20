@@ -27,7 +27,6 @@ URLS = {
     "nasdaqlisted": "https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt",
     "otherlisted": "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt",
 }
-DEFAULT_CACHE_DIR = data_dir() / "universe_cache"
 # ACT symbols may include preferred-share $, dot suffixes, or hyphens.
 SYMBOL_PATTERN = re.compile(r"[A-Z][A-Z0-9]*(?:[.$-][A-Z0-9]+)*")
 NON_NORMAL = {"D", "E", "Q", "G", "H", "J", "K"}
@@ -78,7 +77,7 @@ def parse_directory(text: str, directory: str) -> UniverseResult:
 class NasdaqTraderProvider:
     def __init__(self, cache_dir=None, ttl_seconds=24 * 60 * 60, *, clock=None):
         # Resolve relative overrides against the project, not Streamlit/CLI cwd.
-        path = Path(cache_dir).expanduser() if cache_dir else DEFAULT_CACHE_DIR
+        path = Path(cache_dir).expanduser() if cache_dir else data_dir() / "universe_cache"
         self.cache_dir = path if path.is_absolute() else PROJECT_ROOT / path
         self.cache_path = self.cache_dir / f"nasdaq_us_stocks_v{CACHE_VERSION}.json"
         self.ttl_seconds = ttl_seconds
