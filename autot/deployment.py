@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 
-from autot.runtime import PROJECT_ROOT
+from autot.runtime import PROJECT_ROOT, data_dir
 
 SERVER = 'server-paper-only'
 PROFILE = 'AUTOT_DEPLOYMENT_PROFILE'
@@ -23,11 +23,41 @@ class Server:
     backups: Path
 
 
+FENCE = '.server-only'
+OWNERSHIP = Path('/var/lib/autot-ownership')
+
+
+def overlaps_ownership(path):
+    return path.is_relative_to(OWNERSHIP) or OWNERSHIP.is_relative_to(path)
+
+
+def fenced():
+    try:
+        (data_dir() / FENCE).lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def _managed_host():
+    # A provisioned server journal is an independent veto on local fallback.
+    # Its contents never grant permission, even when unreadable or damaged.
+    try:
+        OWNERSHIP.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def local():
     """A malformed or partial server request must also close broker access."""
     return os.environ.get(PROFILE, 'local') == 'local' and not any(
         key != PROFILE and key.startswith(_RESERVED)
-        for key in os.environ)
+        for key in os.environ) and not fenced() and not _managed_host()
 
 
 def _directory(key):
@@ -35,7 +65,7 @@ def _directory(key):
     path = Path(raw)
     try:
         if (not path.is_absolute() or '..' in path.parts or raw != raw.strip() or str(path.resolve(strict=True)) != raw
-                or not path.is_dir() or path == PROJECT_ROOT or PROJECT_ROOT in path.parents
+                or not path.is_dir() or overlaps_ownership(path) or path == PROJECT_ROOT or PROJECT_ROOT in path.parents
                 or path in PROJECT_ROOT.parents):
             raise Refused(f'{key} must name an existing canonical directory outside the checkout.')
     except (OSError, RuntimeError):
@@ -60,7 +90,7 @@ def configuration():
 def require_operation():
     """Gate non-CLI work even when a caller already has an object or queued job."""
     if not local():
-        raise Refused('Server operation is disabled pending Phase 2C activation safeguards.')
+        raise Refused('Server operation is disabled pending release approval.')
 
 
 def startup_status(*, diagnostic=False):

@@ -148,7 +148,9 @@ def repository_lock(root):
         yield
 
 
-def create_backup(output=None, *, quiescent=False):
+def create_backup(output=None, *, quiescent=False, _handover=None):
+    if _handover is not None and not quiescent:
+        raise BackupError('Handover requires a quiescent backup.')
     source = data_dir().resolve()
     output = backup_directory(output)
     if output.is_relative_to(source) or source.is_relative_to(output):
@@ -224,6 +226,10 @@ def create_backup(output=None, *, quiescent=False):
                                 missing_state=next(r['state'] for r in discovered if r['path'] == BROKER),
                                 execution_after_restore='BLOCKED; account history reconciliation and reviewed authorization required'),
                             verification=dict(integrity='passed', foreign_keys='passed', checksums='passed', schema='passed', credential_scan='passed; heuristic, not proof of absence'))
+            if _handover is not None:
+                # Validate the retired snapshot while the writer reservations
+                # still cover every source database. Only a digest travels.
+                manifest['handover_commitment'] = _handover(source)
             (stage / 'manifest.json').write_text(json.dumps(manifest, indent=2))
             (stage / 'manifest.json').chmod(0o600)
             reject_credentials(stage / 'manifest.json')
@@ -403,7 +409,8 @@ def restore_backup(path, destination):
     """Restore only to a new directory; never replace any live data or lock inode."""
     from autot import deployment
     from autot.daily_scanner import active
-    if not deployment.local():
+    server = not deployment.local()
+    if server:
         config = deployment.configuration()
         target = Path(destination)
         # mkdir(parents=True) can create ancestors before traversing '..'.
@@ -415,6 +422,8 @@ def restore_backup(path, destination):
         raise BackupError('Unsafe symlink in restore destination')
     live = data_dir().resolve()
     backup_path = Path(path).resolve()
+    if deployment.overlaps_ownership(destination.resolve()):
+        raise BackupError('Restore destination overlaps host ownership storage.')
     if destination.resolve().is_relative_to(backup_path) or backup_path.is_relative_to(destination.resolve()):
         raise BackupError('Restore destination overlaps the backup; choose a separate directory.')
     if destination.resolve().is_relative_to(live) or live.is_relative_to(destination.resolve()):
@@ -438,12 +447,16 @@ def restore_backup(path, destination):
             target = stage / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(safe_file(Path(path), relative), target)
-        verify_backup(stage)
+        if verify_backup(stage) != manifest:
+            raise BackupError('Backup changed during restore.')
         manifest_hash = digest(stage / 'manifest.json')
         (stage / 'manifest.json').unlink()
         (stage / 'manifest.sha256').unlink(missing_ok=True)
         from autot.broker.recovery import write_recovery_marker
         write_recovery_marker(stage, manifest, manifest_hash)
+        # This is only a denial. Never restore a host journal or positive grant.
+        if server or any(row['path'] == deployment.FENCE for row in manifest.get('inventory', [])):
+            (stage / deployment.FENCE).touch(exist_ok=False)
         for file in stage.rglob('*'):
             if file.is_file():
                 file.chmod(0o600)

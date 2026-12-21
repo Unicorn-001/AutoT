@@ -1,9 +1,12 @@
 """Offline evidence only. No constructors that initialise stores or acquire writer locks."""
 from contextlib import closing
+from datetime import datetime
 import fcntl
 import os
 from pathlib import Path
+import re
 import stat
+from uuid import UUID
 
 from autot import deployment
 from autot.application import recovery
@@ -151,7 +154,12 @@ def _identity(root):
     marker = root / 'broker/recovery.json'
     if marker.exists():
         record = read_json(marker)
-        if record.get('state') != 'BLOCKED' or record.get('broker_history_included') is not journal.exists():
+        if (record.get('status') != 'BLOCKED' or record.get('state', 'BLOCKED') != 'BLOCKED'
+                or type(record.get('version')) is not int or record['version'] != 1
+                or datetime.fromisoformat(record['backup_completed_at']).tzinfo is None
+                or str(UUID(record['recovery_id'])) != record['recovery_id']
+                or not re.fullmatch('[0-9a-f]{64}', record['manifest_sha256'])
+                or record.get('broker_history_included') is not journal.exists()):
             return False
     witnesses = any((root / name).exists() for name in IDENTITY_FILES)
     if journal.exists():
@@ -181,7 +189,8 @@ def preflight():
     """Stop at the first unsafe prerequisite. Never serialize exceptions or raw evidence."""
     checks = []
     result = dict(profile='invalid', passed=False, activation_authorized=False,
-                  broker_execution_allowed=False, checks=checks)
+                  broker_execution_allowed=False, execution_authorized=False,
+                  activation_evidence='unavailable', migration='unverified', checks=checks)
 
     def check(key, reason, guidance):
         checks.append(dict(id=key, status='failed', reason=reason, guidance=guidance))
@@ -209,6 +218,8 @@ def preflight():
         if not _paths(config):
             return result
         passed()
+        from autot.host_activation import observe
+        result.update(observe(config))
         check('inventory', 'Required storage missing or unexpected database detected.',
               'Compare the runtime inventory against the verified backup. Do not initialize replacements.')
         if not _inventory(root):
@@ -231,8 +242,15 @@ def preflight():
         check('recovery', 'Recovery diagnostics failed.',
               'Review saved settings, schedule and persisted work offline.')
         evidence = recovery.diagnostics()
-        if evidence['errors'] or any(row['state'] not in ('OK', 'NOT_CREATED')
-                                     for row in evidence['databases'].values()):
+        # Generic recovery conservatively flags any quarantined missing journal.
+        # Only the validated restore marker plus V2 inventory can distinguish
+        # a paper-only set with no broker history from unexpected loss.
+        no_history = any(row['path'] == BROKER and row['state'] == 'restored_without_history'
+                         for row in evidence['runtime_inventory'])
+        if evidence['errors'] or any(
+                row['state'] not in ('OK', 'NOT_CREATED')
+                and not (name == 'broker' and no_history and row['state'] == 'MISSING_HISTORY')
+                for name, row in evidence['databases'].items()):
             return result
         passed()
         if evidence['recovery_required']:

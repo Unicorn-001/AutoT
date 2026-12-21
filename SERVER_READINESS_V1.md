@@ -363,3 +363,251 @@ run passed 597 tests in 42.99 seconds. The full offline suite passed 2,442 in
 An additional 59-test in-process check recorded zero Python socket connection,
 send or DNS attempts under the review hook. The hook did not cover subprocesses
 or native transports. These results do not establish Ubuntu acceptance.
+
+## M7.2C — Host activation and supervised migration
+
+### Design and trust boundary (recorded before implementation)
+
+The manager already pins the canonical runtime directory and owns local
+lifecycle locks. Broker identity witnesses pin specific files and can be
+absent on paper-only installations. Never invent a broker identity or
+rebind moved witnesses. V2 copies allowlisted stores, verifies staged
+content and replaces the recovery marker on every restore. Its writer uses
+`status` while the old preflight reader expected `state`. Validate the
+actual blocked marker and preserve the separate binding refusal.
+
+Use one private host journal outside code, runtime and backups. Bind its
+history to the Linux machine identity, journal directory and event files.
+Bind approval to the canonical runtime path, device/inode of root and
+critical stores, existing identity witnesses and restore provenance.
+Use an exclusive host lock, ordered checksummed events and a separate
+latest-event witness. Ambiguous writes require investigation. Denial survives
+restart. A runtime-side fence only forbids fallback to local mode.
+The journal writer is disabled in shipped code. Exercise it with synthetic
+fixtures only. No activation CLI, dashboard action or operational permission.
+
+All systemd service commands must enter a fixed server-only refusal path
+even when the environment file loses every marker. Preserve M7.2B guards
+on direct application and broker calls. Keep validation, restore provenance,
+host evidence and unconditional execution refusal separate in diagnostics.
+
+Supervision assumes a trusted operator, protected code and launch account,
+independently provisioned machine identity and private host storage, no
+uncontrolled writers and an authenticated out-of-band record of the latest
+handover. Local files and locks cannot detect whole-host clones, coordinated
+rollback of all witnesses, dishonest attestations or a second independent
+host. A stronger unattended guarantee requires independent fencing or
+lease enforcement. No such infrastructure is approved here.
+
+The source must be stopped and externally fenced before recording retirement.
+Only a retired source can seal a new quiescent V2 backup for a specified
+destination. Require independent operator confirmation of its receipt,
+fresh verification and restored content comparison before handover.
+Even rollback with zero destination writes uses a fresh reverse transfer
+after handover. Never revive an old directory. Exercise interrupted stages,
+content drift, concurrency and restart offline before independent review.
+
+### Evidence and managed startup
+
+M7.2C supersedes earlier launcher notes. All four service templates enter
+`autot.server_launch`, which requires the explicit server requirement, checks
+the existing profile through preflight and always exits 1. No worker, web
+server or backup process is dispatched. Leave the units and timer disabled.
+For diagnostics only, use the existing preflight command or restricted
+Control Centre. A missing, malformed or local profile cannot select local
+dispatch in this launcher. Direct unmarked development commands remain local
+on ordinary local data. A server restore or rehearsal enrollment creates
+`.server-only` to veto that fallback, including the Mac manager. V2 inventory
+records the filename without copying the file. Restore also recreates the
+veto for an inventoried fenced source through the local recovery path.
+Protect the launcher, marker and service account. An old binary or arbitrary
+direct invocation after removal of every sign of server intent is outside
+this guarantee.
+
+Preflight reports `passed` independently of `activation_evidence` and
+`migration`. Missing, unavailable and invalid or inconsistent evidence
+never establish ownership. A restored copy is inactive until a distinct
+handover is recorded. Enrolled and accepted denote evidence only. Revoked
+is terminal. Retired and sealed indicate a fenced source before and after
+final backup. A different directory can have inconsistent evidence while
+also being a new inactive restore. Server execution, activation authorization
+and external broker permission remain false for every state.
+
+`autot.host_activation` reads a fixed private directory
+`/var/lib/autot-ownership` (0700, files 0600, effective owner, canonical and
+separate) and a fingerprint of `/etc/machine-id`. Do not provision either
+for development. Tests substitute both. One journal covers one authoritative
+lineage per host. Each event binds the prior digest, operator label, UTC
+time, action, host, directory and event inode, runtime fingerprint and
+transfer context. File digests protect supplemental witnesses. Mutable
+databases use file identity during normal ownership and exact content
+comparison during transfer. Events are created exclusively, synced and
+checked against an atomically replaced HEAD. Readers refuse conflicts,
+unexpected files, broken chains, aliases and unsafe modes. Protect this
+directory separately from service writes before any future release.
+Checksums detect accidental changes. Operator labels and confirmation
+digests do not authenticate people or prove the physical fence.
+
+### Supervised rehearsal protocol
+
+1. Obtain owner confirmation of the exact host, runtime, cohort and revision.
+   Compare settings revisions, inventory, schema, chronology, account and
+   trade/event counts, outstanding work, scanner history and broker witnesses
+   with the approved observation ledger. The Mac forward-test directory
+   remains a candidate only. Exclude service-manager fixtures, checkout
+   history, research and other worktrees. Resolve unknown files and legacy
+   supplements before proceeding. Never select a cohort by its path alone.
+2. For an original, unrestored source only, enrollment requires an empty
+   private journal and approval bound to operator, host, runtime, previous
+   head, action and transfer inputs. For every move, freeze admissions and
+   arrange approved safe shutdown through the owner. Verify supervisor,
+   workers, listeners, timers and other writers independently. Disable
+   automatic starts, isolate the source and record the physical or
+   administrative fence. Do not force a stop, remove locks or infer
+   shutdown from a PID. Preflight and the existing manager quiet check
+   supplement this evidence. They cannot impose a maintenance freeze.
+3. Record retirement first. With the source still fenced, seal a new
+   quiescent V2 backup for the destination host and its expected journal
+   head. Reverify the set. Record the receipt independently through a
+   trusted operator channel, including sender, recipient, retirement digest,
+   target head, previous manifest and final manifest digest. A backup
+   alone cannot supply approval. Preserve the journal and final set.
+4. Verify transfer against that independent receipt. Restore to an unused
+   canonical directory. Keep both sides offline. Check strict preflight,
+   compare inventory and all critical file hashes except the deliberately
+   renewed recovery marker, reject pending WAL or rollback content, repeat
+   the cohort checks and reconfirm source isolation. The destination
+   reserves the SQLite stores through handover. Existing broker identity
+   conflicts, including moved adopted witnesses, still block preflight.
+   A validated no-broker-history restore remains quarantined.
+5. Approve the exact receipt and destination binding separately. A previously
+   sealed host accepts a return only from its selected peer, linked to its
+   last outgoing manifest and current head. No step here starts services.
+   Retain the source fence indefinitely. Recheck both journals and the
+   operator's external record after interruption or restart.
+6. Before retirement, cancel only under the existing owner's control.
+   After retirement, retry sealing only if the journal is intact and still
+   retired. Disregard unpublished sets. After sealing, resume from that
+   same verified set to the specified destination. If the destination
+   cannot be verified, stop. Never clear a partial journal or infer success
+   from a failed write. For cancellation after sealing, complete a verified
+   inactive handover and reverse it under supervision, or remain fenced
+   pending independent recovery review.
+7. After handover, with zero writes or any possible writes, retire and fence
+   the destination, take a fresh verified quiescent backup and return it
+   to a new directory on the original host. Validate and approve the reverse
+   receipt. Never restart the stale source. If evidence diverges, retain both
+   copies offline for reconciliation. No automatic failover is supported.
+
+This is a synthetic protocol only. Linux maintenance, independent storage,
+production host selection, distributed fencing and deployment remain outside
+this implementation.
+
+### M7.2C local validation
+
+21 December 2026, macOS arm64, CPython 3.14.5, uncommitted changes on
+`feature/server-readiness-v1` at `7aaef8f` following `00fb7ee`.
+Initial implementation evidence before independent review. A7 remained blocked.
+
+Used the isolated environment described above with the checkout interpreter,
+fresh temporary HOME, TMPDIR, runtime and backups per run. The unchanged
+baseline passed 2,442 tests in 77.24 seconds. The initial focused selection
+passed 397 tests in 28.85 seconds. The complete offline suite passed 2,473
+tests in 79.98 seconds, with no failures or skips.
+
+```bash
+offline -m pytest -p no:cacheprovider -q tests/test_host_activation.py tests/test_server*.py tests/test_backup.py \
+  tests/test_runtime_protection_v2.py tests/test_broker_identity.py tests/test_service_manager.py \
+  tests/test_control_centre.py tests/test_recovery.py tests/test_runtime.py tests/test_linux_runtime.py
+offline -m pytest -p no:cacheprovider -q
+```
+
+The 31 new cases in `tests/test_host_activation.py` use synthetic host files,
+real temporary SQLite stores, service lock contention, subprocess restart,
+Control Centre AppTest and injected failures. Independently repeat with an
+empty launcher environment, copied history, interrupted revocation and
+sealing, a mismatched target, changed data and a reverse transfer after
+committed writes. Review the operator channel and physical fence assumptions
+before accepting the supervised boundary. Actual Ubuntu 24.04, Python 3.12,
+systemd, machine identity, permissions, directory locks and sync durability,
+browser and service lifecycle rehearsal remain open. No real runtime or
+backup was selected for migration or inspected to establish authority.
+
+### M7.2C adversarial review
+
+Review scope is the offline M7.2C package. The following corrections supersede
+the original implementation notes where they differ.
+
+- A new operator approval could pair a valid stale quiescent backup with a
+  current receipt or change its origin, parent or retirement reference.
+  The final V2 manifest now commits to the two hosts, prior destination
+  head, parent manifest and source retirement digest. The separately
+  confirmed receipt must match that commitment and the manifest digest.
+  The backup contains no journal, positive authority or operator approval.
+  Ordinary V2 and older sets remain recoverable through existing procedures.
+  A set without that commitment is ineligible for handover.
+- A committed write on an unchanged SQLite inode after retirement was
+  previously invisible to the seal. Retirement now fingerprints committed
+  SQLite images, including WAL frames, under the existing V2 reservations.
+  Sealing rechecks the fingerprint inside the final snapshot barrier.
+  A mismatch leaves the source retired. The rehearsal uses SQLite
+  serialization one database at a time. Confirm support and measure peak
+  memory against the largest store during target capacity testing.
+- Removing both the runtime veto and environment markers previously let an
+  ordinary direct invocation select local mode despite surviving host
+  evidence. The reserved host journal path now independently vetoes local
+  dispatch on the entire provisioned host, including unreadable evidence.
+  Keep unmarked local development on an unprovisioned development host.
+- A failure syncing the directory after HEAD replacement could leave an
+  apparently completed event. A separate pending file now invalidates the
+  history until publication sync succeeds. A pending file surviving a crash
+  requires investigation. Never remove it automatically.
+- Handover now compares recovery completion time and broker-history inclusion
+  with the verified manifest. Preflight validates the timestamp shape.
+  Quarantine remains independent of these checks.
+
+Treat the digest and receipt as consistency checks. The supervised operator
+must independently confirm the latest published source event, authenticated
+receipt and external fence. A person able to rewrite all records and
+recompute their checksums, an entire cloned host or simultaneous rollback
+of all evidence remains outside the guarantee. No cross-host exclusion or
+physical durability claim follows from fault injection on one Mac.
+
+The review used the same isolated pytest settings as above. A temporary
+Python audit hook blocked external socket connect, send and name resolution
+attempts while allowing loopback and Unix sockets. Its coverage excludes
+native transports and interpreters that bypass the hook. The additional
+suite covers interrupted journal writes, surviving host evidence, changed
+or stale transfer context, committed WAL changes, competing transitions,
+aliases and directory replacement, broker refusal, and interrupted reverse
+restore followed by exact trade, event and account row comparisons.
+
+```bash
+offline -m pytest -p no:cacheprovider -q tests/test_host_activation*.py tests/test_server*.py \
+  tests/test_backup.py tests/test_runtime_protection_v2.py tests/test_broker_identity.py \
+  tests/test_service_manager.py tests/test_control_centre.py tests/test_recovery.py \
+  tests/test_runtime.py tests/test_linux_runtime.py tests/test_paper_monitor*.py \
+  tests/test_paper_chronology.py tests/test_prospective_paper.py tests/test_paper_audit.py
+offline -m pytest -p no:cacheprovider -q
+```
+
+**Offline review decision — PASS after corrections, 21 December 2026.**
+Uncommitted on `7aaef8f`, macOS arm64 and CPython 3.14.5. The 20 additional
+cases include eight that reproduced the five issues above before correction.
+The final focused run passed 573 tests in 35.76 seconds and the full run
+passed 2,493 in 83.42 seconds with no failures or skips. The guard recorded
+no blocked external attempts in either final run. No matching Python, AutoT,
+pytest or Streamlit processes remained. The checkout storage metadata
+fingerprint was unchanged. Real forward data and backup repositories were
+excluded from testing. Ubuntu rehearsal and target validation remain outstanding.
+
+### M7.2C owner decision
+
+**Accepted within the approved development scope.** The owner accepted
+M7.2C after the independent review confirmed corrections to all five
+findings. The final baseline is **2,493 passing offline tests**. Handover
+still requires supervision and independent source fencing.
+
+**M7.2D — Coordinated Maintenance** is the next approved development task.
+Work has not started. **A7 remains BLOCKED.** Production activation, actual
+migration, deployment and external broker execution remain unauthorized.

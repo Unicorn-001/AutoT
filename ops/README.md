@@ -72,6 +72,10 @@ No watchdog or bounded provider-call cancellation has been added.
 
 ## Linux/systemd preparation (manual, on the future target only)
 
+**M7.2C hold.** All four service templates now run only a server refusal
+command. Leave services and timers disabled. The following deployment notes
+describe future work subject to [server readiness approval](../SERVER_READINESS_V1.md).
+
 Review `systemd/*.service` and `autot.env.example`. Replace `/opt/autot`, virtualenv
 path and service account if needed. Provision `/var/lib/autot` owned by `autot`, install
 compatible dependencies into `/opt/autot/venv`, and copy the environment file to

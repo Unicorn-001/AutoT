@@ -2,11 +2,13 @@
 
 **AutoT Master Development Plan V1.0** · **Approved 20 December 2026** · Owner Sreedev Puthanveettil
 
-**Implementation checkpoint** · `feature/server-readiness-v1` · `00fb7ee` · 2,442 passing tests
+**Implementation checkpoint** · `feature/server-readiness-v1` · uncommitted changes on `7aaef8f` · 2,493 passing offline tests
 
 **M7.2B** — Accepted, committed and pushed.
 
-**Next approved task** — M7.2C — Host Activation and Migration Protection.
+**M7.2C — Host Activation and Migration Protection** · Owner accepted the development scope after [independent review and corrections](SERVER_READINESS_V1.md#m72c-adversarial-review).
+
+**Next approved development task** · M7.2D — Coordinated Maintenance · Not started.
 
 The approved baseline is under change control. No deployment or trading is authorized.
 
@@ -27,6 +29,7 @@ These checkpoints record implementation progress. Production acceptance remains 
 | Paper Trading Control Centre | 7870250 |
 | Server Phase 2A portability | fe07cdd, pushed on feature/server-readiness-v1, 2,335 reported tests |
 | Server Phase 2B (M7.2B) | `00fb7ee` on `feature/server-readiness-v1` · 2,442 passing tests · Accepted, committed and pushed |
+| Server Phase 2C (M7.2C) | Owner accepted the development scope · 2,493 passing offline tests · uncommitted on `7aaef8f` |
 
 The Mac paper runtime previously used is ~/AutoT-runtime/forward-test-v1 (candidate authoritative forward cohort; must be explicitly verified before migration). The service-manager-test-v1 runtime is isolated and must never be mistaken for authoritative history. Repository data_storage and the separate research, options and news worktrees contain other evidence and must not be implicitly combined. Last confirmed service status was stopped; verify again before any maintenance. Actual source code, production identity, Linux compatibility, capacity, live provider behavior and performance evidence have not been independently verified by this plan.
 
@@ -70,14 +73,14 @@ M1–M6 are provisionally complete. Do not reopen for feature expansion. Revisit
 - Server operational startup remains blocked regardless of preflight result until activation controls and further deployment gates are approved.
 - **Exit:** review accepted; no critical/high unresolved in scope; green offline tests; actual services stopped unless separately authorized.
 
-### M7.2C — Host Activation and Migration Protection (next approved task)
+### M7.2C — Host Activation and Migration Protection (accepted)
 - Design explicit host-local activation, stored independently of restore payload, with runtime identity, operator intent and revocation; preserve inactive restore and broker quarantine.
 - Establish one active authoritative host with a documented, tested source-fencing/cutover protocol. Local locks and copied files cannot guarantee independent hosts never run simultaneously. If a cross-host lease/fence is needed to meet the intended unattended guarantee, implement and test an independent authority or narrow the guarantee to supervised handover; never claim a guarantee beyond the mechanism.
 - Test duplicate owners, stale/copy/revoked activation, restart, interrupted cutover, source retirement, rollback before and after destination writes, fail-closed refusal where evidence is uncertain. Keep production activation disabled until M7 acceptance gates.
 - Identify authoritative data by evidence and owner approval; compare cohorts (forward paper, historical, research). Plan inventory only; no live migration yet.
 - **Exit:** source cannot be casually reactivated under managed deployment after cutover; documented residual trust assumptions; tested restore-inactive behavior and supervised migration/reverse migration with synthetic records.
 
-### M7.2D — Linux maintenance and coordination
+### M7.2D — Coordinated Maintenance (next approved development task)
 - Reuse existing maintenance checks and runtime writer locks; do not copy or weaken guard calculations.
 - Define admission freeze, active scanner/worker checks, ordered shutdown, recheck before monitor stop, verification of inactivity, verified final backup, restart/recovery prerequisites; report partial/refused shutdown.
 - Do not stop with pending/open/held/review or active work unless a separately approved tested maintenance/recovery procedure explicitly covers it. Never force-kill a production process or bypass ownership locks to make a test pass.
@@ -166,7 +169,11 @@ Operational cadence once accepted: daily service health, source freshness and ba
 | 20 Dec 2026 | M7.2B | `00fb7ee` · Independent safety review complete · 2,442 passing tests | Accepted, committed and pushed |
 | 20 Dec 2026 | AutoT Master Development Plan V1.0 | Product vision, roadmap, acceptance criteria and backlog | Approved as the change-controlled baseline |
 | 20 Dec 2026 | M7.2C | Host Activation and Migration Protection | Approved as the next development task only |
+| 21 Dec 2026 | M7.2C | Uncommitted on `7aaef8f` · 397 focused and 2,473 full tests passed · [Synthetic evidence](SERVER_READINESS_V1.md#m72c-local-validation) | Submitted for independent review |
+| 21 Dec 2026 | M7.2C review | [Adversarial review](SERVER_READINESS_V1.md#m72c-adversarial-review) · 573 focused and 2,493 full tests passed after corrections · uncommitted on `7aaef8f` | Owner accepted M7.2C within its development scope |
 
 ## 9. Immediate next action
 
-Begin **M7.2C — Host Activation and Migration Protection** from `00fb7ee` on `feature/server-readiness-v1`. Use the M7.2C scope above and [A7.1](AUTOT_V1_ACCEPTANCE.md#71-deployment-and-ownership) to guide implementation and synthetic tests. Actual host activation, authoritative data migration and deployment remain unauthorized.
+**M7.2D — Coordinated Maintenance** is the next approved development task. Work has not started.
+
+**A7 remains BLOCKED.** Ubuntu validation and operational fencing evidence remain outstanding. Production activation, actual migration, deployment and external broker execution remain unauthorized.
