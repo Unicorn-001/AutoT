@@ -31,7 +31,6 @@ def json_value(value):
 class ScanStore:
     def __init__(self, path=None):
         self.path = Path(path) if path else data_dir() / 'scanner' / 'scans.sqlite3'
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as db:
             db.execute('CREATE TABLE IF NOT EXISTS scan_runs (scan_run_id TEXT PRIMARY KEY, payload TEXT NOT NULL, result TEXT)')
             db.execute('CREATE TABLE IF NOT EXISTS scanner_status (name TEXT PRIMARY KEY, payload TEXT NOT NULL)')
@@ -41,6 +40,7 @@ class ScanStore:
     @contextmanager
     @coordinated_context
     def connection(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self.path, timeout=30)
         db.row_factory = sqlite3.Row
         try:

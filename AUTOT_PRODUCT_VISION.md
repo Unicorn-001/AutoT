@@ -2,13 +2,15 @@
 
 **AutoT Master Development Plan V1.0** · **Approved 20 December 2026** · Owner Sreedev Puthanveettil
 
-**Implementation checkpoint** · `feature/server-readiness-v1` · uncommitted changes on `7aaef8f` · 2,493 passing offline tests
+**Implementation checkpoint** · `feature/server-readiness-v1` · uncommitted changes on `6ada469` · 2,616 passing offline tests
 
 **M7.2B** — Accepted, committed and pushed.
 
 **M7.2C — Host Activation and Migration Protection** · Owner accepted the development scope after [independent review and corrections](SERVER_READINESS_V1.md#m72c-adversarial-review).
 
-**Next approved development task** · M7.2D — Coordinated Maintenance · Not started.
+**M7.2D — Coordinated Maintenance** · [Owner accepted the offline development scope](SERVER_READINESS_V1.md#m72d-requirements-traceability-and-owner-acceptance). A7 remains BLOCKED.
+
+**Next approved development task** · M7.2E — Linux supervision, private access and monitoring · Not started.
 
 Approval covers the development plan only. Release, deployment, migration and trading require separate authorization.
 

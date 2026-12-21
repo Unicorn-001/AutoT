@@ -31,9 +31,9 @@ def overlaps_ownership(path):
     return path.is_relative_to(OWNERSHIP) or OWNERSHIP.is_relative_to(path)
 
 
-def fenced():
+def fenced(root=None):
     try:
-        (data_dir() / FENCE).lstat()
+        ((data_dir() if root is None else root) / FENCE).lstat()
     except (FileNotFoundError, NotADirectoryError):
         return False
     except OSError:

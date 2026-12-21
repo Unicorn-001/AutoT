@@ -44,7 +44,6 @@ _transaction = ContextVar("paper_execution_transaction", default=None)
 class Ledger:
     def __init__(self, path=None):
         self.path = Path(path) if path else data_dir() / "paper_trading" / "ledger.sqlite3"
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as db:
             # Concurrent first opens can race on the journal-mode upgrade;
             # SQLite does not consistently apply busy_timeout to this PRAGMA.
@@ -99,6 +98,7 @@ class Ledger:
     @contextmanager
     @coordinated_context
     def connection(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         shared = _transaction.get()
         if shared is not None and shared[0] == self.path.resolve():
             yield shared[1]

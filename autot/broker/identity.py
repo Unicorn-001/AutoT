@@ -140,6 +140,10 @@ def adopt_legacy(binding, *, operator, confirmed=False):
         raise ValueError('Identity evidence already exists; do not overwrite or repair automatically')
     with runtime_lock(exclusive=True), closing(sqlite3.connect(
             binding.journal.as_uri() + '?mode=rw', uri=True, timeout=0)) as db:
+        from autot.deployment import require_local_broker
+        require_local_broker()
+        if data_dir().absolute() != binding.root:
+            raise ValueError('Runtime changed before adoption.')
         db.execute('BEGIN IMMEDIATE')
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if not {'executions', 'execution_events'} <= tables or TABLE in tables:

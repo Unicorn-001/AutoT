@@ -212,6 +212,11 @@ def deployment_evidence():
     st.warning('Broker execution blocked. Server activation not yet authorised. Diagnostics only.')
     st.text('Preflight passed' if evidence['passed'] else 'Preflight failed')
     st.text(f"Activation evidence · {evidence['activation_evidence']} · Migration · {evidence['migration']}")
+    maintenance = evidence['maintenance']
+    st.text(f"Maintenance · {maintenance['phase']} · Release · {maintenance['release']}")
+    st.text('Worker evidence · ' + maintenance['workers'])
+    if maintenance.get('restriction'):
+        st.text('Maintenance restriction · ' + maintenance['restriction'])
     st.text('Server execution blocked')
     for check in evidence['checks']:
         if check['status'] != 'passed':

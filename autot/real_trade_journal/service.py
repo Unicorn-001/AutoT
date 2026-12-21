@@ -149,7 +149,6 @@ def status(record):
 class RealTradeJournal:
     def __init__(self, path=None):
         self.path = Path(path) if path else data_dir() / 'real_trade_journal' / 'real_trade_journal.sqlite3'
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as db:
             version = db.execute('PRAGMA user_version').fetchone()[0]
             if version not in (0, 1, 2):
@@ -167,6 +166,7 @@ class RealTradeJournal:
     @contextmanager
     @coordinated_context
     def connection(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self.path, timeout=30)
         db.row_factory = sqlite3.Row
         try:

@@ -90,6 +90,12 @@ def reject_credentials(path):
 
 
 
+SERVICE_LOCKS = {
+    'paper_trading/ledger.sqlite3': ('monitor', 'update', 'notifications'),
+    'scanner/scans.sqlite3': ('scan', 'scheduler', 'submission', 'notifications'),
+}
+
+
 @contextmanager
 def snapshot_barrier(source, databases, extras, quiescent):
     if not quiescent:
@@ -100,22 +106,29 @@ def snapshot_barrier(source, databases, extras, quiescent):
         raise BackupError('Quiescent mode cannot exclude legacy CSV/JSON writers. Use online mode after stopping all legacy writers; no quiescent claim will be made.')
     try:
         with ExitStack() as stack:
-            stack.enter_context(runtime_lock(exclusive=True))
-            for relative, kinds in {
-                'paper_trading/ledger.sqlite3': ('monitor', 'update', 'notifications'),
-                'scanner/scans.sqlite3': ('scan', 'scheduler', 'submission', 'notifications'),
-            }.items():
+            handles = {source / '.runtime-backup.lock': stack.enter_context(
+                runtime_lock(exclusive=True, root=source))}
+            from autot.paper_trade.locking import lock_path
+            for relative, kinds in SERVICE_LOCKS.items():
                 for kind in kinds:
-                    stack.enter_context(database_lock(source / relative, kind, blocking=False))
+                    handles[lock_path(source / relative, kind)] = stack.enter_context(
+                        database_lock(source / relative, kind, blocking=False))
             # Also exclude non-cooperating SQLite writers without changing records.
             # Retain all reservations until every snapshot has completed.
-            for relative in sorted(databases):
-                db = stack.enter_context(closing(sqlite3.connect(
-                    (source / relative).as_uri() + '?mode=rw', uri=True, timeout=0)))
-                db.execute('BEGIN IMMEDIATE')
-            yield
+            stack.enter_context(sqlite_reservations(source, databases))
+            yield handles
     except (BlockingIOError, MonitorAlreadyRunning, sqlite3.OperationalError) as error:
         raise BackupError('Quiescent backup unavailable: a writer/service is active or a database cannot be reserved.') from error
+
+
+@contextmanager
+def sqlite_reservations(source, databases):
+    with ExitStack() as stack:
+        for relative in sorted(databases):
+            db = stack.enter_context(closing(sqlite3.connect(
+                (source / relative).as_uri() + '?mode=rw', uri=True, timeout=0)))
+            db.execute('BEGIN IMMEDIATE')
+        yield
 
 
 def safe_file(root, relative):
@@ -141,14 +154,32 @@ def fsync_tree(root):
 
 
 @contextmanager
-def repository_lock(root):
+def repository_lock(root, *, blocking=True):
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (root / '.operations.lock').open('a') as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
-        yield
+    path = root / '.operations.lock'
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, 'a') as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        info = os.fstat(fd)
+        if not path.is_file() or info.st_nlink != 1 or not os.path.samestat(info, path.lstat()):
+            raise BackupError('Backup repository lock changed.')
+        yield stream
 
 
-def create_backup(output=None, *, quiescent=False, _handover=None):
+def create_backup(output=None, *, quiescent=False):
+    from autot import deployment, host_activation as host
+    if deployment.fenced() or deployment._managed_host():
+        config = deployment.configuration()
+        with host._locked(config):
+            last, _, _ = host._history()
+            if (not last or last['state'] not in ('enrolled', 'accepted')
+                    or last['runtime'] != host._binding(config.runtime) or host.maintenance_active(last)):
+                raise BackupError('Ordinary backup refused by host ownership or maintenance state.')
+            return _create_backup(output, quiescent=quiescent)
+    return _create_backup(output, quiescent=quiescent, local=deployment.local())
+
+
+def _create_backup(output=None, *, quiescent=False, _handover=None, maintenance=None, local=False):
     if _handover is not None and not quiescent:
         raise BackupError('Handover requires a quiescent backup.')
     source = data_dir().resolve()
@@ -169,7 +200,12 @@ def create_backup(output=None, *, quiescent=False, _handover=None):
         if row['kind'] == 'sqlite' and row['path'] not in DATABASES | OPTIONAL_DATABASES and row['path'] not in EXCLUDED_DATABASES:
             raise BackupError('Unclassified database: ' + row['path'])
     extras = supplemental(source)
-    with repository_lock(output), snapshot_barrier(source, databases, extras, quiescent):
+    with repository_lock(output, blocking=maintenance is None), snapshot_barrier(source, databases, extras, quiescent):
+        if local:
+            from autot.deployment import require_operation
+            require_operation()
+            if data_dir().resolve() != source:
+                raise BackupError('Backup source changed during admission.')
         with tempfile.TemporaryDirectory(prefix='.partial-', dir=output) as temporary:
             stage = Path(temporary)
             started = utcnow()
@@ -226,6 +262,10 @@ def create_backup(output=None, *, quiescent=False, _handover=None):
                                 missing_state=next(r['state'] for r in discovered if r['path'] == BROKER),
                                 execution_after_restore='BLOCKED; account history reconciliation and reviewed authorization required'),
                             verification=dict(integrity='passed', foreign_keys='passed', checksums='passed', schema='passed', credential_scan='passed; heuristic, not proof of absence'))
+            if maintenance is not None:
+                if not quiescent:
+                    raise BackupError('Maintenance requires quiescent backup.')
+                manifest['maintenance_commitment'] = maintenance(source)
             if _handover is not None:
                 # Validate the retired snapshot while the writer reservations
                 # still cover every source database. Only a digest travels.
@@ -480,10 +520,13 @@ def restore_backup(path, destination):
 
 
 def prune_backups(output=None, *, keep=14, days=30, dry_run=False):
+    from autot.deployment import require_operation
+    require_operation()
     if keep < 1 or days < 0:
         raise BackupError('Retention requires keep >= 1 and days >= 0')
     root = backup_directory(output)
     with repository_lock(root):
+        require_operation()
         records = list_backups(root, verify=True)
         valid = [r for r in records if r['verification'] == 'valid']
         cutoff = utcnow() - timedelta(days=days)

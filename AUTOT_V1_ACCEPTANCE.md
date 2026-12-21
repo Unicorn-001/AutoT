@@ -2,13 +2,15 @@
 
 **AutoT Master Development Plan V1.0** · **Approved 20 December 2026** · Owner Sreedev Puthanveettil
 
-**Implementation checkpoint** · `feature/server-readiness-v1` · uncommitted changes on `7aaef8f` · 2,493 passing offline tests
+**Implementation checkpoint** · `feature/server-readiness-v1` · uncommitted changes on `6ada469` · 2,616 passing offline tests
 
 **M7.2B** — Accepted, committed and pushed.
 
 **M7.2C — Host Activation and Migration Protection** · Owner accepted the development scope after [independent review and corrections](SERVER_READINESS_V1.md#m72c-adversarial-review).
 
-**Next approved development task** · M7.2D — Coordinated Maintenance · Not started.
+**M7.2D — Coordinated Maintenance** · [Owner accepted the offline development scope](SERVER_READINESS_V1.md#m72d-requirements-traceability-and-owner-acceptance). A7 remains BLOCKED.
+
+**Next approved development task** · M7.2E — Linux supervision, private access and monitoring · Not started.
 
 **Release scope** — Supervised US-equity swing paper trading. Approval establishes the criteria. Each release gate still requires its own evidence.
 
@@ -67,7 +69,7 @@
 ## A7 — Server readiness and operations (mandatory release blocker)
 ### 7.1 Deployment and ownership
 
-**Gate status — BLOCKED.** M7.2B supplies offline evidence for strict preflight and broker isolation. The owner accepted M7.2C within its development scope after independent review of synthetic host activation, inactive restore and supervised migration. Ubuntu and operational fencing validation remain outstanding. A successful preflight grants no authority to start operations. All checks below remain subject to release-specific verification.
+**Gate status — BLOCKED.** M7.2B supplies offline evidence for strict preflight and broker isolation. The owner accepted M7.2C within its development scope after independent review of synthetic host activation, inactive restore and supervised migration. The owner accepted M7.2D within its offline development scope after independent review and requirements tracing. Ubuntu and operational fencing validation remain outstanding. A successful preflight grants no authority to start operations. All checks below remain subject to release-specific verification.
 
 - [ ] Strict server intent, canonical external runtime/backup paths and valid profile enforced at supported startup/worker paths. Missing/malformed/corrupt/incompatible/unclassified stores refuse as appropriate before operational initialization; diagnostics do not intentionally mutate durable records.
 - [ ] Preflight cannot grant activation; host-local controls, inactive restore, revocation and single-authoritative-host procedure independently tested. State residual trust assumptions; independent hosts/local filesystem locks cannot prove mutual exclusion. Require fencing evidence before migration and acceptance of supervised boundary or independent enforcement.
@@ -122,5 +124,6 @@ Metrics must use an identified cohort and observation window. Report all denomin
 | A7.1 | BLOCKED | `00fb7ee` · macOS arm64, Python 3.14.5 | [M7.2B safety review](SERVER_READINESS_V1.md#phase-2b-independent-safety-review) · 2,442 passing tests | 20 December 2026 · Plan approval | Host activation, fencing and migration evidence outstanding |
 | A7.1 | BLOCKED | Uncommitted M7.2C on `7aaef8f` · macOS arm64, Python 3.14.5 | [Offline handover and reversal](SERVER_READINESS_V1.md#m72c-local-validation) · 2,473 passing tests | 21 December 2026 · Implementation only | Independent review, supervised trust acceptance and target verification outstanding |
 | A7.1 | BLOCKED | M7.2C review on `7aaef8f` · uncommitted · macOS arm64, Python 3.14.5 | [Adversarial review](SERVER_READINESS_V1.md#m72c-adversarial-review) · 2,493 tests passed | 21 December 2026 · Codex offline review | Owner accepted the M7.2C development scope only. Operational fencing and target verification remain outstanding. |
+| A7.3 | BLOCKED | Uncommitted M7.2D on `6ada469` · macOS arm64, CPython 3.14.5 | [Maintenance review](SERVER_READINESS_V1.md#m72d-independent-acceptance-review) · 2,616 passing offline tests | 21 December 2026 · [Owner accepted offline scope](SERVER_READINESS_V1.md#m72d-requirements-traceability-and-owner-acceptance) | Operational fencing, actual supervisor and Ubuntu validation outstanding |
 
 Do not mark a gate passed merely because a task has an implementation report. Evidence must match the scope of the gate.

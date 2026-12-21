@@ -171,12 +171,19 @@ def _identity(root):
     return True
 
 
-def _ownership(root, evidence):
-    if any(row['held'] for row in evidence['locks'].values()):
+def _ownership(root, evidence, *, reserved=False, workers=(), lifecycle=None):
+    expected = {kind for role, kind in (('scanner', 'scheduler'), ('paper', 'monitor')) if role in workers}
+    if {kind for kind, row in evidence['locks'].items() if row['held']} != expected:
         return False
     for name in ('.service-manager/manager.lock', '.service-manager/supervisor.lock',
                  '.runtime-backup.lock', 'paper_trading/ledger.sqlite3.notifications.lock',
                  'scanner/scans.sqlite3.submission.lock', 'scanner/scans.sqlite3.notifications.lock'):
+        if lifecycle and name in lifecycle:
+            if not os.path.samestat(os.fstat(lifecycle[name].fileno()), (root / name).lstat()):
+                return False
+            continue
+        if reserved and name == '.runtime-backup.lock':
+            continue
         try:
             with (root / name).open('rb') as handle:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -186,10 +193,24 @@ def _ownership(root, evidence):
 
 
 def preflight():
+    result = _inspect(public=True)
+    status = result['maintenance']
+    if not result['passed']:
+        status['release'] = 'blocked by preflight'
+    if result['passed'] and result['activation_evidence'] in ('accepted', 'enrolled'):
+        from autot.maintenance import restriction
+        status['restriction'] = restriction()
+        if status['restriction']:
+            status['release'] = 'blocked by runtime evidence'
+    return result
+
+
+def _inspect(*, reserved=False, workers=(), lifecycle=None, public=False):
     """Stop at the first unsafe prerequisite. Never serialize exceptions or raw evidence."""
     checks = []
     result = dict(profile='invalid', passed=False, activation_authorized=False,
                   broker_execution_allowed=False, execution_authorized=False,
+                  maintenance=dict(phase='unverified', workers='unknown', release='blocked'),
                   activation_evidence='unavailable', migration='unverified', checks=checks)
 
     def check(key, reason, guidance):
@@ -219,7 +240,8 @@ def preflight():
             return result
         passed()
         from autot.host_activation import observe
-        result.update(observe(config))
+        if public:
+            result.update(observe(config))
         check('inventory', 'Required storage missing or unexpected database detected.',
               'Compare the runtime inventory against the verified backup. Do not initialize replacements.')
         if not _inventory(root):
@@ -258,7 +280,7 @@ def preflight():
                                guidance='Preserve records for normal recovery by the legitimate owner.'))
         check('ownership', 'Conflicting or unverifiable local ownership.',
               'Wait for existing work or stop it through its owner. Never delete lock files.')
-        if not _ownership(root, evidence):
+        if not _ownership(root, evidence, reserved=reserved, workers=workers, lifecycle=lifecycle):
             return result
         passed()
         check('configuration.stable', 'Configuration changed during validation.',
@@ -267,6 +289,7 @@ def preflight():
             return result
         passed()
         result['passed'] = True
+        result['maintenance']['workers'] = 'local locks clear, supervisor ownership unverified'
     except Exception:
         # Exception strings can contain paths, persisted values or credentials.
         if not checks or checks[-1]['status'] != 'failed':

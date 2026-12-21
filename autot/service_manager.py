@@ -99,26 +99,33 @@ def require_valid(r):
         raise Refused('Runtime is not fully initialized.')
 
 
-def require_quiet(r):
+def require_quiet_records(r):
     require_valid(r)
     p = r['paper']
     if any(p.get(k) for k in ('pending', 'open', 'held', 'outstanding_reviews')):
         raise Refused('Pending/open/held trades or outstanding reviews prevent safe shutdown/backup.')
-    locks = r['recovery']['locks']
-    if any(locks.get(k, {}).get('held') for k in ('scan', 'update')) or r['scanner'].get('worker_active'):
-        raise Refused('Active scan/update or detached worker prevents safe shutdown/backup.')
     if any(d.get('interrupted_runs') for d in r['recovery']['databases'].values()):
         raise Refused('Queued/running work requires completion or recovery review.')
 
 
+def require_quiet(r):
+    require_quiet_records(r)
+    locks = r['recovery']['locks']
+    if any(locks.get(k, {}).get('held') for k in ('scan', 'update')) or r['scanner'].get('worker_active'):
+        raise Refused('Active scan/update or detached worker prevents safe shutdown/backup.')
+
+
 def process_candidates(owned=()):
     """Conservatively refuse ambiguous same-user AutoT processes across runtimes."""
-    result = subprocess.run(['ps', '-ww', '-axo', 'uid=,pid=,command='], capture_output=True, text=True, check=True)
+    result = subprocess.run(['ps', '-ww', '-axo', 'uid=,pid=,command='], capture_output=True,
+                            text=True, check=True, timeout=5)
+    if not result.stdout.strip():
+        raise Refused('Process inventory unavailable.')
     found = []
     for line in result.stdout.splitlines():
         fields = line.strip().split(None, 2)
-        if len(fields) != 3:
-            continue
+        if len(fields) != 3 or not fields[0].isdecimal() or not fields[1].isdecimal():
+            raise Refused('Process inventory unavailable.')
         uid, pid, command = fields
         if int(uid) != os.getuid() or int(pid) in owned:
             continue
@@ -178,6 +185,13 @@ class Manager:
         self.commit = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=PROJECT_ROOT,
                                      capture_output=True, text=True).stdout.strip()
 
+    def require_current_runtime(self):
+        from autot.runtime import data_dir
+        require_operation()
+        if data_dir().resolve() != self.root:
+            raise Refused('Runtime changed during lifecycle operation.')
+        self.identity()
+
     def identity(self):
         if (self.root.stat().st_dev, self.root.stat().st_ino) != self.root_identity:
             raise Refused('Runtime directory identity changed; lifecycle refused.')
@@ -211,6 +225,7 @@ class Manager:
         path = self.home / 'manager.lock'
         if inherited is None:
             with exclusive(path) as handle:
+                self.require_current_runtime()
                 self.lifecycle_fd = handle.fileno()
                 try:
                     yield
@@ -220,6 +235,7 @@ class Manager:
             if not os.path.samestat(os.fstat(inherited), path.lstat()):
                 raise Refused('Lifecycle lock identity mismatch.')
             fcntl.flock(inherited, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.require_current_runtime()
             yield
 
     def rpc(self, command, *, wait=None):
@@ -306,6 +322,7 @@ class Manager:
         raise Refused('Partial startup: readiness timed out for ' + ', '.join(waiting) + '. Inspect status.')
 
     def check_shutdown(self):
+        self.require_current_runtime()
         owned = [c.pid for c in self.children.values() if c.poll() is None]
         if process_candidates(owned):
             raise Refused('External or detached AutoT process detected; shutdown refused.')
@@ -356,6 +373,7 @@ class Manager:
         free_port(self.port)
 
     def backup(self):
+        self.require_current_runtime()
         self.check_backup()
         from autot.backup import create_backup, verify_backup
         phase = 'creation'
@@ -379,6 +397,7 @@ class Manager:
     def serve(self, launch_fd=None):
         require_operation()
         with exclusive(self.home / 'supervisor.lock'):
+            self.require_current_runtime()
             # Only the lifetime lock owner may replace a stale socket (never service locks).
             if self.socket.exists():
                 if not stat.S_ISSOCK(self.socket.lstat().st_mode):
@@ -476,6 +495,7 @@ class Manager:
         raise Incomplete('Supervisor readiness unconfirmed. Inspect status before retrying.')
 
     def stop(self):
+        self.require_current_runtime()
         result = self.rpc('stop')
         if result is None:
             with exclusive(self.home / 'supervisor.lock'):

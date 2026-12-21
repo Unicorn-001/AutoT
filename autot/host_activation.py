@@ -83,6 +83,10 @@ def _locked(config, *, write=False):
         os.close(fd)
 
 
+def maintenance_active(event):
+    return bool(event and 'maintenance' in event and event['maintenance']['phase'] != 'released')
+
+
 def _check_transition(last, event):
     _require(re.fullmatch('[A-Za-z0-9_-]{1,48}', event['operator'])
              and datetime.fromisoformat(event['time']).tzinfo is not None
@@ -94,6 +98,11 @@ def _check_transition(last, event):
         _require(re.fullmatch('[0-9a-f]{64}', event['snapshot']))
     else:
         _require(event['snapshot'] is None)
+    if 'maintenance' in event:
+        from autot.maintenance import check_event
+        check_event(last, event)
+        return
+    _require(not maintenance_active(last) or state == 'revoked')
     if state == 'enrolled':
         _require(not last and not event['transfer'])
     elif state == 'accepted':
@@ -120,10 +129,15 @@ def _check_transition(last, event):
             _require(re.fullmatch('[0-9a-f]{64}', value))
 
 
-def _history():
+def _history(*, publishing=None):
     host = _host()
     files = sorted(JOURNAL.iterdir())
     last, head = None, GENESIS
+    if publishing is not None:
+        pending = JOURNAL / '.pending'
+        _private(pending)
+        _require(pending.read_text() == publishing)
+        files.remove(pending)
     if files:
         witness = JOURNAL / 'HEAD'
         _private(witness)
@@ -133,7 +147,7 @@ def _history():
             _require(path.name == f'{index:08d}.json')
             _private(path)
             event = read_json(path)
-            _require(set(event) == {'state', 'host', 'runtime', 'journal', 'previous', 'operator',
+            _require(set(event) - {'maintenance'} == {'state', 'host', 'runtime', 'journal', 'previous', 'operator',
                                     'time', 'transfer', 'file', 'snapshot'})
             _require(event['previous'] == head and event['host'] == host
                      and event['journal'] == _directory(JOURNAL) and event['file'] == file_identity(path))
@@ -170,7 +184,10 @@ def _append(fd, event, index):
     replacement.replace(JOURNAL / 'HEAD')
     os.fsync(fd)
     _require(os.path.samestat(os.fstat(fd), JOURNAL.lstat()))
-    pending.unlink()
+    # Maintenance revalidates held reservations and the newly persisted
+    # evidence before removing this veto. Ordinary readers always reject it.
+    if 'maintenance' not in event:
+        pending.unlink()
 
 
 def observe(config):
@@ -188,6 +205,8 @@ def observe(config):
             if not last:
                 result.update(activation_evidence='missing')
             elif last['runtime'] == _binding(config.runtime) and deployment.fenced():
+                from autot.maintenance import describe
+                result.update(describe(config, last))
                 state = last['state']
                 result.update(activation_evidence=state, migration={
                     'enrolled': 'original', 'accepted': 'handover recorded',
@@ -229,6 +248,7 @@ def transition(state, *, operator, approval, stopped_and_fenced=False,
     root = config.runtime
     with _locked(config, write=True) as fd, ExitStack() as reservations:
         last, head, index = _history()
+        _require(not maintenance_active(last) or state == 'revoked')
         binding = _binding(root)
         if state != 'revoked':
             service_manager.require_quiet(service_manager.report())
@@ -271,7 +291,7 @@ def transition(state, *, operator, approval, stopped_and_fenced=False,
                     _require(source == root and _snapshot(source) == last['snapshot'])
                     return _hash(context)
 
-                saved = backup.create_backup(quiescent=True, _handover=commitment)
+                saved = backup._create_backup(quiescent=True, _handover=commitment)
                 path = Path(saved['path'])
                 manifest = backup.verify_backup(path)
                 _require(_hash(manifest) == _hash(saved['manifest']) and manifest['source_data_dir'] == str(root)

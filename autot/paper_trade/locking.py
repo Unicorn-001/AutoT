@@ -21,7 +21,7 @@ def database_lock(database, kind, *, blocking=True):
         except BlockingIOError as error:
             raise MonitorAlreadyRunning('Another paper monitor owns this database lock.') from error
         try:
-            yield
+            yield handle
         finally:
             fcntl.flock(handle, fcntl.LOCK_UN)
 

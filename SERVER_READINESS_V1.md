@@ -608,6 +608,366 @@ M7.2C after the independent review confirmed corrections to all five
 findings. The final baseline is **2,493 passing offline tests**. Handover
 still requires supervision and independent source fencing.
 
-**M7.2D — Coordinated Maintenance** is the next approved development task.
-Work has not started. **A7 remains BLOCKED.** Production activation, actual
+Following M7.2C, the owner approved **M7.2D — Coordinated Maintenance** for development.
+**A7 remains BLOCKED.** Production activation, actual
 migration, deployment and external broker execution remain unauthorized.
+
+## M7.2D — Coordinated Maintenance
+
+### Architecture and proposed locking model (before implementation)
+
+The local manager owns child handles and lifecycle locks, checks for
+external processes and uses `require_quiet` before stopping services.
+It excludes admissions briefly when signalling the paper monitor. Neither
+that short reservation nor preflight keeps admissions frozen across a
+restart. A saved PID, old heartbeat or free port cannot prove shutdown.
+The server launcher still unconditionally refuses operational dispatch.
+
+Ledger confirmation, rejection, holds, monitor transactions and recovery,
+scanner submissions, scheduling, detached jobs, results, status and outboxes,
+notification delivery, settings and profile saves, manual journal writes
+and market, broad and sector context stores use coordinated SQLite writers.
+Dashboard mutations reach these stores. Some constructors can write before
+a worker runs. Recheck deployment denial inside the shared runtime reservation,
+including for cached store paths. Keep broker identity and transport guards.
+Legacy CSV/JSON writers, old binaries, unrelated scripts and external processes
+cannot be controlled by these cooperative locks. Quiescent backup limitations
+and the requirement for independent evidence of stopped writers still apply.
+
+Extend the M7.2C host journal for durable requests, drain attempts, verified
+backup, protected work, validation and explicit release. Never grant server
+or broker permission. Require a trusted live supervisor inventory including
+owned handles, plus existing process and lock checks. No production supervisor
+adapter or maintenance writer will be enabled. Use synthetic owners only.
+Refuse ambiguity, contention, unsafe paper state and interrupted work.
+Stop the dashboard, scheduler and notification worker before the monitor.
+Recheck ownership and trade safety at each signal, release the runtime lock
+before waiting and verify shutdown before creating a fresh V2 backup.
+
+Acquire the host journal first, then the backup repository when needed,
+then the runtime reservation, service locks and sorted SQLite reservations.
+Use nonblocking acquisition on conflicting maintenance paths. Existing
+workers can hold a service lock before a writer reservation, so maintenance
+must never wait for a service lock while holding the runtime exclusively.
+Retain reservations through durable publication. Bind evidence to the host,
+runtime, request, repository and committed content. Recheck it on every
+protected transition. No automatic cleanup, release or restart.
+
+### M7.2D lifecycle and trust boundary
+
+`autot.maintenance.advance` is an offline rehearsal interface. The M7.2C
+writer remains disabled, there is no installed supervisor adapter and no
+command, environment switch, button or scheduled action enables it.
+Production server dispatch and external broker execution remain blocked
+in every phase. Local development on unfenced data retains its existing
+entry points. Do not point a rehearsal at real data.
+
+Each transition requires the exact server profile, explicit server
+requirement, canonical directories, an enrolled or handed-over host,
+a valid runtime binding and an operator label and confirmation digest
+covering the action, current journal head and backup repository identity.
+The head before the request identifies this operation. Host journal replay
+validates the transition sequence and continuity of the underlying activation
+and transfer records. A fresh approval is required at each operator step.
+These digests provide consistency under the existing trusted operator model.
+They cannot authenticate an operator or exclude another host.
+
+| Phase | Meaning and permitted next step |
+|---|---|
+| Ordinary or released | No outstanding maintenance on this eligible host. A new request needs fresh evidence. |
+| Requested | Safety checks passed under the exclusive runtime lock. Admissions remain frozen. Approve a drain. |
+| Draining | Durable stop intent precedes the first signal. A remaining draining record after restart requires explicit retry. |
+| Blocked | Partial or unverified shutdown. Inspect the recorded role and all surviving owners. Only a newly authorized drain can proceed. |
+| Stopped | All owned stops and final inactivity checks succeeded. The verified final backup is still required. |
+| Ready | A fresh quiescent V2 backup and snapshot are bound to this maintenance operation. Explicit approval may begin protected work. |
+| In progress | Keep sealed runtime data unchanged. Approval to finish requires another full check. |
+| Validation pending | Independent release approval and repeated live checks are required. |
+| Released | Maintenance closure recorded. No operational or broker permission is granted. |
+
+The supervisor contract requires complete, fresh enumeration for the exact
+configuration, including dashboard, scanner scheduler, independent notification
+worker and paper monitor. Only the trusted owner may supply live handles.
+It must raise on incomplete inventory. Unknown roles, reused or changed
+handles, stale exits, external processes, failed process inspection and
+conflicting locks veto shutdown. For the scheduler and monitor the owner must also supply
+the exact locked handle via `worker_lock(config, role, child)`. Manual scan children, submissions, updates
+and active delivery locks are busy work, never adopted. Exit requires a
+successful bounded wait and confirmation from the owned handle. The owner
+must confirm an empty inventory again before backup and protected transitions.
+The supervisor remains responsible for excluding starts during its inventory
+and stop operations. Real systemd ownership remains unverified.
+
+The final lock order is host journal, manager lifecycle and supervisor,
+backup repository when required, runtime, existing database service locks,
+then SQLite writer reservations in sorted order. A fault-injection test
+showed that probing the lifecycle locks in preflight alone allowed another
+owner into the release window. The coordinator now holds both existing
+locks through publication and validates their file identities. It keeps
+the journal and lifecycle locks during bounded child waits, releasing the
+runtime lock so shutdown cannot wait on a lock held by its caller.
+
+An already admitted writer may finish. A conflicting request fails promptly
+and must be retried. Shared writer entry checks the unconditional deployment
+refusal again after lock acquisition, including the runtime and cached store
+fences. This release never admits a server writer, even in ordinary or
+released state. Any future operational admission policy must check journal
+state inside the same reservation before relaxing this veto. No background
+process is launched by the rehearsal.
+
+The quiet checks reuse the manager's trade, review, recovery and activity
+guards. Unknown statuses, incomplete counters and unresolved manual updates
+also block maintenance. Under the V2 barrier the coordinator checks durable
+records separately because it holds the scan and update locks itself.
+The optional V2 maintenance commitment covers the request, repository, fresh
+creation attempt and M7.2C committed snapshot fingerprint. The journal stores the set name,
+manifest digest and fingerprint. Ordinary backups cannot substitute for this
+set. Each protected transition verifies source, inventory, integrity, checksums,
+commitment and current content again with the repository, worker locks and
+SQLite reservations held through publication. Restore never imports a
+maintenance journal. Revocation remains possible under M7.2C prerequisites.
+Retirement and handover cannot supersede outstanding maintenance.
+
+### Interruption and recovery
+
+1. Inspect server preflight and Control Centre. Distinguish the recorded
+   phase from current validation, local lock observations and live owner
+   evidence. Diagnostics do not claim supervisor ownership or authorize
+   release. Never infer inactivity from an old heartbeat, PID or timeout.
+2. If an admission or recovery check fails before the freeze, leave existing
+   work with its owner. Do not stop a required monitor. Resolve pending,
+   open, held or review work through separately authorized normal procedures.
+   Do not alter a trade, consume a schedule slot or clear recovery records
+   to get past a refusal.
+3. After a partial or interrupted drain, keep the freeze. Reconcile every
+   role and detached worker with its legitimate owner. A retry requires a
+   new approval against the current journal. Never kill an unknown process,
+   delete a lock or remove a pending journal file.
+4. A failed backup leaves the operation stopped. After resolving contention
+   or storage problems, create a new verified set. A set published without
+   its matching journal transition is insufficient. Missing, corrupt or
+   inconsistent history requires independent review with the host fenced.
+5. After interruption of protected work, inspect the last durable phase,
+   repository and exact committed state. Roll back only the separately
+   authorized maintenance change if it is safe. Preserve newer records.
+   If data diverges, keep both copies offline and use the approved recovery
+   or reverse migration procedure after independent reconciliation. Never
+   replace current data in place or automatically clear maintenance.
+6. Repeat validation and explicitly approve release. Any failure retains
+   restrictions. After release, recheck preflight, ownership and recovery
+   prerequisites. Restart remains independently prohibited in this milestone.
+   Same-timestamp accounting and downtime replay remain with the existing
+   chronological paper engine.
+
+### M7.2D local validation
+
+**Original implementation evidence before independent review. A7 remains BLOCKED.**
+21 December 2026, uncommitted on `feature/server-readiness-v1` at `6ada469`,
+macOS arm64 with CPython 3.14.5. The unchanged baseline passed 2,493 tests
+in 83.42 seconds. The 55 new maintenance cases use temporary stores, synthetic
+host identity and supervisor handles, deterministic contention, subprocess
+restart, fault injection and Control Centre AppTest. The final focused run
+passed 780 tests in 46.60 seconds and the full suite passed 2,548 in 93.05
+seconds. Neither run had failures or skips.
+
+Used the isolated environment described above with separate test homes,
+runtime, backup and temporary directories for each run. The temporary
+Python audit hook recorded no blocked external attempts in either final
+run. Native transport and interpreters bypassing the hook remain outside
+its coverage. No matching service or test processes or new short manager
+fixture directories remained. Checkout storage metadata was unchanged.
+Actual forward data and user backup repositories were excluded.
+
+```bash
+offline -m pytest -p no:cacheprovider -q tests/test_maintenance.py tests/test_host_activation*.py \
+  tests/test_server*.py tests/test_backup.py tests/test_runtime_protection_v2.py \
+  tests/test_broker_identity.py tests/test_service_manager.py tests/test_control_centre.py \
+  tests/test_recovery.py tests/test_runtime.py tests/test_linux_runtime.py \
+  tests/test_paper_monitor*.py tests/test_paper_chronology.py tests/test_prospective_paper.py \
+  tests/test_paper_audit.py tests/test_paper_holds.py tests/test_daily_scanner.py \
+  tests/test_notifications.py tests/test_calendar_recovery_safety.py tests/test_paper_intraday.py
+offline -m pytest -p no:cacheprovider -q
+```
+
+The independent review below covers contention at the admission and release
+boundaries, worker replacement, interrupted publication, stale backups,
+committed WAL changes and loss of supervisor evidence.
+
+Ubuntu 24.04, Python 3.12, actual service ownership and signals, worker
+groups, listener checks, lock identity, sync durability, browser operation,
+backup latency and snapshot memory use require later target validation.
+No operational host, live migration, broker execution or subsequent milestone
+is authorized by this implementation.
+
+### M7.2D independent acceptance review
+
+**Offline development review — PASS after corrections. A7 remains BLOCKED.**
+See the [subsequent owner decision](#m72d-requirements-traceability-and-owner-acceptance). Reviewed the uncommitted tree on
+`feature/server-readiness-v1` at `6ada469`, 21 December 2026.
+The host writer defaults to disabled and the supervisor adapter is absent.
+No production activation, service start, migration, trading, release approval
+or M7.2E work follows from this review.
+
+#### Findings and corrections
+
+The resumed review retained the earlier corrections and adversarial tests.
+Earlier temporary logs were unavailable. The results below come from fresh
+runs of the combined tree.
+
+| Risk | Correction and regression evidence |
+|---|---|
+| A writer queued before fencing or using a cached store could enter against the wrong runtime. | Recheck intent and runtime inside the reservation, reserve the original V2 store, and defer directory creation to guarded connections. Verify queued and in-flight writers, cached settings and ledger access, refused constructors, identity adoption, ordinary backup, pruning and cached manager stop. |
+| Empty or malformed process output, incomplete counts or ambiguous persisted work could appear quiet. | Reject incomplete process records and missing evidence. Reuse manager checks and validate trade and review fields, duplicate keys, scan statuses and paper update runs. Exercise pending, open, held, review, queued, running and interrupted states. |
+| A worker or lifecycle owner could change between inspection and shutdown. A newly locked replacement file and a transfer on the same inode both reproduced an unsafe signal. | Hold both lifecycle locks. Recheck supervisor, exact child and PID, live process evidence, durable drain intent and lock identities. The trusted supervisor must supply the scheduler or monitor's original open lock handle. Check its identity, probe activity and reassert exclusive ownership nonblockingly on that handle. Fail before signalling on loss or conflict. |
+| An update could acquire its lock after the final monitor probe. | Before signalling the monitor, reserve the other V2 service locks nonblockingly, reserve SQLite writers, and repeat the quiet-record check. Recheck owners and reservations. Release the barriers before bounded waits. Late review, writer, update, exit and replacement cases preserve the monitor. Timeout and partial stops retain restrictions without forced termination. |
+| A completed backup could outlive its coordinator. A new snapshot callback followed by a stale result from the same request still passed the earlier freshness check. | Bind a random attempt identifier into the V2 maintenance commitment alongside request, repository and snapshot. Require this invocation's commitment and compare the verified published manifest. Test both stale-return paths and a fresh successful retry after process exit. Pre-correction rehearsal commitments fail closed. |
+| Repository contention could obscure the reason a transition was blocked. | Probe the existing repository lock without creating it in diagnostics, including after shutdown. Report contention explicitly. Verify prompt refusal at backup and each protected step, unchanged head and successful retry after unlock. |
+| Approval, ownership, runtime or backup evidence could change while publishing release. | Retain the journal veto while rechecking published history, paths and inventory, supervisor, binding, quiet records, proof and reservation identities. Test stale approvals, replay order, revocation, missing and corrupt sets, committed WAL drift, competing processes, lock replacement, new databases and interruption during acquisition. An unknown database was already refused by health checks. The explicit publication check now catches it earlier. |
+
+#### Interruption and recovery evidence
+
+Thirty disposable coordinator cases use `os._exit(73)` with synthetic child
+handles, followed by a separate reader. They cover admission, event, pending
+marker, replacement HEAD and completed request, drain publication and intent,
+each ordered signal, wait, blocked shutdown, stopped publication and completion,
+staged backup sync, published orphan, ready, protected work, validation and
+release, including the final veto removal boundary and completed closure.
+The reader checks the exact surviving phase and denial of activation,
+execution, broker access and writer admission. Inconsistent journals fail
+replay. Interrupted drains require deliberate retry. The parent reacquires
+journal, lifecycle, repository, runtime, service and SQLite reservations and
+compares ordered trade, event and account rows with foreign-key checks.
+
+The successful rehearsal also compares the verified backup and original
+history. Existing same-timestamp capital, interrupted transaction rollback,
+monitor catch-up and no-replay tests exercise the unchanged paper engine.
+Inactive restore, source retirement, broker quarantine and Control Centre
+AppTest remain covered. Use the interruption and recovery procedure above.
+Never remove a veto to resume a failed rehearsal.
+
+#### Final verification
+
+macOS arm64 with CPython 3.14.5, using the focused file list and complete
+pytest commands above. Both used separate temporary homes, runtime,
+backup and temporary directories, disabled dotenv loading, plugin autoload,
+bytecode and pytest caching, and the Python socket audit guard.
+
+| Run | Passed | Failed | Skipped | Time |
+|---|---:|---:|---:|---:|
+| Focused | 848 | 0 | 0 | 95.54 s |
+| Complete offline repository | 2,616 | 0 | 0 | 143.33 s |
+
+The permanent maintenance suite contains 123 cases, including 68 beyond
+the original 55. No existing test file was removed or weakened. No blocked
+external attempts were logged. The guard allows loopback and Unix sockets
+and cannot cover native transports or interpreters bypassing the hook.
+No matching Python, pytest, Streamlit or AutoT processes or short manager
+fixture directories remained. Git whitespace checks passed, including
+separate checks of both untracked files.
+
+From resumption through completion, metadata fingerprints for checkout
+`data_storage` (611 entries including the root), logs, local environment file
+and performance outputs matched. Source and test content hashes changed only
+in `autot/backup.py`, `autot/maintenance.py` and `tests/test_maintenance.py`
+during this resumed portion. The other changes were review documentation.
+Real forward history, external backups and separate worktrees were excluded.
+This is isolation evidence for those locations. No direct hashes of them
+or comparison to the lost pre-interruption session were performed.
+
+These results assume a trusted supervisor excluding starts and providing
+accurate child and descriptor evidence. Advisory locks cannot police
+arbitrary writers, hostile file replacement or another host. Process exit
+does not emulate power loss. Ubuntu 24.04, Python 3.12, real service and
+signal ownership, cgroups, listener and browser behavior, independent
+fencing, filesystem durability, backup latency and capacity remain open.
+
+### M7.2D requirements traceability and owner acceptance
+
+**Owner accepted M7.2D within the offline development scope on 21 December 2026.**
+No applicable offline requirement is missing or incomplete. M7.2E, Linux
+supervision, private access and monitoring, is the next approved development
+task and has not started. **A7 remains BLOCKED.** Production activation,
+migration, deployment and external broker execution remain unauthorized.
+
+The baseline is the [master roadmap](AUTOT_MASTER_ROADMAP.md) §4 M7.2D at
+`6ada469`, [backlog](AUTOT_DEVELOPMENT_BACKLOG.md) SR-2D, the lifecycle
+and recovery requirements above, and the independent review instructions.
+D and R numbers are local references for development and review requirements.
+The [acceptance checklist](AUTOT_V1_ACCEPTANCE.md) retains all 66 items and
+their original states. A VERIFIED row applies only to its stated offline scope.
+
+The [final verification](#final-verification) and surviving pytest logs agree.
+The focused run passed 848 tests in 95.54 seconds and the full offline run
+passed 2,616 in 143.33 seconds, both with zero failures or skips. All 378
+file hashes in the review's content snapshot matched before these documentation
+edits. This pass reused those results without rerunning pytest.
+
+Unqualified functions below are in [autot/maintenance.py](autot/maintenance.py).
+Unqualified tests are in [tests/test_maintenance.py](tests/test_maintenance.py).
+Other module paths are relative to `autot/`. A qualified test such as
+`test_daily_scanner::test_cross_process_lock` refers to the named function
+in `tests/test_daily_scanner.py`.
+
+#### Coverage of the original instructions
+
+| M7.2D roadmap clause at `6ada469` | Detailed requirements below |
+|---|---|
+| 1. Reuse existing guard calculations and writer locks | D01, D03–D04, R10 |
+| 2. Coordinate the freeze, shutdown, reporting, backup and recovery prerequisites | D02–D04, D06–D13, D16, R01–R08 |
+| 3. Refuse unsafe stops and preserve process ownership | D05–D10, R03–R05 |
+| 4. Exercise races, partial failure, interruption, scanner recovery and paper chronology | D03, D06–D10, D14–D15, R03–R08 |
+| 5. Demonstrate safe maintenance, documented recovery and no loss in rehearsal | D11–D16, R01–R02, R06–R11 |
+
+The six independent review priorities map to R01 (backup reuse), R02
+(repository contention), R03 (monitor safety), R04–R05 (ownership and lock
+replacement), R06–R07 (release safeguards) and R08 (process interruption).
+R09–R11 cover inherited protections and final verification.
+
+#### Development requirements
+
+| ID | Requirement | Implementation | Regression tests | Verification evidence | Status |
+|---|---|---|---|---|---|
+| D01 | Reuse existing shutdown guards and writer locks without weakening calculations | `_quiet`, `service_manager.require_quiet`, `service_manager.require_quiet_records`, `runtime_coordination.runtime_lock` | `test_service_manager::test_trade_shutdown_refusal`, `test_service_manager::test_work_shutdown_refusal`, `test_ambiguous_counts_are_not_quiet` | Both paths use the manager's record checks. Under the backup barrier the coordinator accounts for its own service locks. Missing counters refuse. | VERIFIED |
+| D02 | Require an eligible host, explicit intent and ordered, durable transitions | `advance`, `_binding`, `check_event`, `host_activation._history` | `test_entire_replay_matrix`, `test_lost_authority_never_releases`, `test_revoke_during_maintenance` | Replay checks predecessor pairs for enrolled and accepted hosts. Invalid history, changed bindings and revocation prevent release. | VERIFIED |
+| D03 | Freeze admissions while allowing already admitted work to finish | `_freeze`, `runtime_coordination.runtime_lock`, `deployment.require_operation` | `test_inflight_writer_finishes_before_freeze`, `test_queued_writer_checks_again_after_reservation` | An active writer excludes the freeze and commits once. A queued writer rechecks fencing and writes nothing. Server denial persists between steps. | VERIFIED |
+| D04 | Cover cached and explicit store paths and initialization | `runtime_coordination._store_root`, `paper_trade/ledger.Ledger.connection`, `application/scan_store.ScanStore.connection`, `real_trade_journal/service.RealTradeJournal.connection` | `test_cached_writer_reserves_original_store`, `test_other_runtime_does_not_unfence_cached_store`, `test_refused_initialization_creates_no_directory` | Cached ledger and settings paths retain protection across environment changes. Refused ledger and scanner constructors create no directories. | VERIFIED |
+| D05 | Refuse pending, open, held, review or ambiguous paper work | `_quiet`, `service_manager.require_quiet_records` | `test_unsafe_paper_and_scan_records`, `test_conflicting_paper_evidence`, `test_malformed_trade_status`, `test_irregular_update_evidence` | Unsafe positions, conflicting JSON, missing status and unresolved updates block admission before signalling. Saved history survives refusal. | VERIFIED |
+| D06 | Detect active, queued, interrupted and detached scanner or delivery work | `_inspect`, `application/server_preflight._ownership`, `service_manager.require_quiet`, `daily_scanner.active` | `test_work_in_flight`, `test_unsafe_paper_and_scan_records`, `test_daily_scanner::test_hard_worker_death_status_recovers_once`, `test_daily_scanner::test_cross_process_lock` | Scan, submission, update and both notification locks exclude entry. Queued and running records refuse. Detached worker recovery is exercised independently. | VERIFIED |
+| D07 | Refuse ambiguous or external workers without trusting stored PIDs | `_owner`, `_confirm_workers`, `service_manager.process_candidates` | `test_worker_ambiguity`, `test_empty_process_inventory_is_not_shutdown`, `test_incomplete_process_listing`, `test_service_manager::test_external_service_refused` | Missing, unknown, stale or conflicting handles and unavailable process evidence prevent shutdown. | VERIFIED |
+| D08 | Publish drain intent first, stop in order and verify inactivity | `ORDER`, `_drain`, `_commit` | `test_ordered_shutdown_release_and_no_restart`, `test_hard_exit_then_fresh_reader` | Durable intent precedes signals. Dashboard, scanner, notifications and paper stop in order. Clean exits and a fresh empty inventory precede stopped status. | VERIFIED |
+| D09 | Recheck immediately before stopping the paper monitor | `_drain`, `backup.SERVICE_LOCKS`, `backup.sqlite_reservations` | `test_monitor_recheck_after_partial_shutdown`, `test_last_monitor_check`, `test_late_update_before_monitor_signal` | Late trade, review, writer, update, PID change or exit prevents the signal. Other service and SQLite reservations cover the final check and signal. | VERIFIED |
+| D10 | Bound waits, report partial failure and avoid forced stops or lock deletion | `_drain`, `describe`, `restriction` | `test_timeout_does_not_force_kill_or_release`, `test_interrupted_drain_requires_deliberate_retry`, `test_service_manager::test_exited_child_pid_not_signalled` | Runtime and database reservations end before waiting. Timeout records the failed role, preserves the monitor and blocks progress. Recovery requires explicit retry. | VERIFIED |
+| D11 | Create and verify a fresh quiescent V2 backup only after shutdown | `_prepare`, `_verify`, `backup.snapshot_barrier`, `backup.verify_backup` | `test_ordered_shutdown_release_and_no_restart`, `test_failed_final_backup_and_nonblocking_retry`, `test_runtime_protection_v2::test_quiescent_refuses_active_services_and_uncoordinated_files` | Verified source history matches the set. Failed verification leaves stopped status. Active services and unsupported supplemental writers prevent a quiescent claim. | VERIFIED |
+| D12 | Require protected work, validation and separate release approval before any restart consideration | `advance`, `STEPS`, `_commit`, `deployment.require_operation` | `test_ordered_shutdown_release_and_no_restart`, `test_maintenance_blocks_all_operational_paths`, `test_service_manager::test_restart_failure_never_starts` | Skipped phases and incorrect approvals fail. Closure starts no service and grants no server or broker permission. Local restart failure prevents startup. | VERIFIED |
+| D13 | Expose restrictions and recovery state without mutating records or disclosing operator details | `describe`, `application/server_preflight.preflight`, `application/control_centre_display.deployment_evidence` | `test_restarted_process_and_control_centre`, `test_release_busy_repository_diagnostic`, `test_ambiguous_counts_are_not_quiet` | Fresh reader and Control Centre AppTest show phase and restriction. Refresh preserves runtime, repository and journal records and omits the operator label. | VERIFIED |
+| D14 | Preserve same-timestamp accounting and transactional rollback | `paper_trade/service.PaperTradingService.update_positions`, `paper_trade/ledger.Ledger` | `test_paper_chronology::test_same_timestamp_exit_cannot_fund_simultaneous_entries`, `test_paper_chronology::test_interrupted_pass_rolls_back_entries_exits_and_audit` | Simultaneous entries cannot consume exit proceeds. Interrupted accounting rolls back the positions and audit together. | VERIFIED |
+| D15 | Recover downtime chronologically without duplicate fills or events | `paper_monitor.PaperMonitor`, `paper_trade/service.PaperTradingService` | `test_paper_monitor::test_restart_catches_up_open_position_in_order`, `test_prospective_paper::test_catchup_chronological_resume_and_no_replay`, `test_paper_chronology::test_restart_and_repeated_processing_preserve_audit` | Existing paper-engine tests cover ordered catch-up, repeated processing and audit preservation separately from maintenance rehearsal. | VERIFIED |
+| D16 | Supply a recovery runbook and demonstrate preservation of committed data | [Interruption and recovery](#interruption-and-recovery), `_drain`, `_verify`, `backup.restore_backup` | `test_ordered_shutdown_release_and_no_restart`, `test_hard_exit_then_fresh_reader`, `test_host_activation_review::test_reverse_after_commits_and_failed_restore` | Successful backup and interruption cases compare ordered trades, events and accounts with foreign-key checks. The runbook preserves newer data and requires reconciliation before recovery. | VERIFIED |
+
+#### Independent acceptance requirements
+
+| ID | Requirement | Implementation | Regression tests | Verification evidence | Status |
+|---|---|---|---|---|---|
+| R01 | Reject older valid sets and orphaned sets from the same interrupted request | `_prepare`, `_commitment`, `_verify` | `test_stale_verified_set_cannot_prepare`, `test_same_request_orphan_backup_is_not_fresh`, `test_orphan_after_fresh_capture`, `test_hard_exit_then_fresh_reader` | A fresh attempt identifier rejects stale results even after a new capture. A real coordinator exit after publication requires a different set on retry. | VERIFIED |
+| R02 | Detect a busy repository promptly and permit safe retry | `describe`, `_reserved`, `backup.repository_lock` | `test_failed_final_backup_and_nonblocking_retry`, `test_busy_repository_across_transitions`, `test_release_busy_repository_diagnostic` | Contention is visible at stopped and protected phases. A competing process cannot advance the head. Retry succeeds after unlock. | VERIFIED |
+| R03 | Verify monitor safety after partial stops and a final ownership change | `_drain`, `_confirm_workers`, `_quiet` | `test_replaced_monitor_at_signal`, `test_last_monitor_check`, `test_late_update_before_monitor_signal`, `test_service_manager::test_trade_during_shutdown_preserves_monitor` | Neither a stale nor a replacement handle receives a stop signal. Late work vetoes shutdown. | VERIFIED |
+| R04 | Detect worker swaps, replaced lifetime locks and same-inode ownership transfers | `_owner`, `_confirm_workers`, `paper_trade/locking.lock_path` | `test_scanner_owner_replaced_during_drain`, `test_live_lock_replaced_and_relocked`, `test_monitor_lock_transferred_on_same_inode` | The original live descriptor must match the pathname and retain exclusive ownership. Both replacement and transfer reproductions now refuse before signalling. | VERIFIED |
+| R05 | Serialize lifecycle owners, admissions, backups and release across threads and processes | `_lifecycle`, `_Locks.validate`, `host_activation._locked`, `_reserved` | `test_contending_transitions`, `test_cross_process_contenders`, `test_other_lifecycle_owner_blocks_request`, `test_other_lifecycle_cannot_enter_at_final_release` | Competing requests, releases and ordinary backups cannot enter a held journal. Manager and supervisor locks remain reserved. Replayed approvals fail. | VERIFIED |
+| R06 | Revalidate current backup and committed runtime at release | `_verify`, `host_activation._snapshot`, `_reserved` | `test_post_validation_drift`, `test_release_wal_only`, `test_repository_barrier_held_through_release` | Missing, substituted, corrupt and modified sets or runtime data block release. A committed WAL-only change is detected with unchanged main database bytes. | VERIFIED |
+| R07 | Retain the publication veto on lost authority, reservation or evidence | `_commit`, `_Locks.validate`, `host_activation._append`, `host_activation._history` | `test_loss_while_publishing_release`, `test_unclassified_database_during_release`, `test_fresh_owner_required_at_release`, `test_supervisor_evidence_disappears_after_verification`, `test_interrupted_acquisition_releases_locks` | Lost evidence prevents closure. Publication faults retain the pending veto. Interrupted acquisition releases reservations and allows deliberate retry. | VERIFIED |
+| R08 | Interrupt disposable coordinators at significant lifecycle boundaries and check fresh readers | `advance`, `_drain`, `_commit`, `backup._create_backup`, `host_activation._append` | `test_hard_exit_then_fresh_reader` (30 cases), `test_interrupted_publication` | [Interruption evidence](#interruption-and-recovery-evidence) covers request, intent, all four signals, wait, blocked and stopped states, backup, protected work, validation and release. Readers check exact phase and denial. Parents reacquire locks and compare records. | VERIFIED |
+| R09 | Preserve inactive restore, source retirement, revocation and broker quarantine | `host_activation.transition`, `backup.restore_backup`, `deployment.require_local_broker` | `test_backup_authority_excluded_from_restore`, `test_retired_source_and_inactive_restore`, `test_revoke_during_maintenance`, `test_server_paper_only::test_no_broker_calls_after_profile_change`, `test_host_activation_review::test_restore_without_broker_history_stays_quarantined` | Restored data carries no maintenance authority. Retired or revoked sources cannot proceed. Server broker restrictions survive profile changes and restore. | VERIFIED |
+| R10 | Preserve local development and deny late operational entry after fencing | `service_manager.Manager.require_current_runtime`, `backup.create_backup`, `backup.prune_backups`, `broker/identity.adopt_legacy` | `test_ordinary_development`, `test_cached_manager_cannot_stop_after_fencing`, `test_ordinary_backup_queued_before_server_intent`, `test_prune_rechecks_after_wait`, `test_identity_adoption_rechecks_after_reservation` | Unfenced local access works. Changed deployment intent blocks cached stop, queued backup, pruning and adoption. | VERIFIED |
+| R11 | Retain adversarial coverage and verify regression, isolation, cleanup and whitespace | [Final verification](#final-verification), `tests/test_maintenance.py`, `tests/test_service_manager.py` | 123 maintenance cases, `test_service_manager::test_cleanup_preserves_owned_runtime`, focused and complete suites | 68 cases beyond the original 55. Checkout metadata matched, protected sources were compared, no matching processes or fixture directories remained and whitespace passed. External data was isolated. The Python guard logged no blocked external attempts. | VERIFIED |
+
+#### Remaining release boundaries
+
+| ID | Requirement | Relevant implementation or roadmap location | Associated tests | Evidence still required | Status |
+|---|---|---|---|---|---|
+| SR-2E | Real supervisor ownership, managed signals, cgroups, restart, private access and monitoring | Roadmap M7.2E, `_SUPERVISOR`, `service_manager.py` | D07–D10 and R04–R05 exercise synthetic ownership and local behavior | Linux service ownership, listeners, access and actual lifecycle evidence | DEFERRED BY APPROVED ROADMAP |
+| SR-2F | Independent encrypted backup, retention, key recovery and restore targets | Roadmap M7.2F, `backup.py` | D11, D16 and R01–R02 cover local sets | Independent copy, restore drill and measured recovery objectives | DEFERRED BY APPROVED ROADMAP |
+| SR-3 / SR-CAP | Target compatibility, browser, durability and capacity rehearsal | Roadmap M7.3, `application/server_preflight.py` | D13, R08 and R11 provide macOS evidence | Ubuntu 24.04, Python 3.12, browser, target filesystem and workload measurements | DEFERRED BY APPROVED ROADMAP |
+| A7 | Authoritative host, source fencing, deployment and operational acceptance | [A7](AUTOT_V1_ACCEPTANCE.md#a7--server-readiness-and-operations-mandatory-release-blocker), roadmap M7.4, `host_activation.py` | D16 and R09 cover isolated handover and restore only | Independent operational evidence, host and release approval, supervised run and all remaining A7 checks | BLOCKED |
+
+The offline decision assumes a trusted supervisor and cooperating writers.
+Process exit tests cannot establish power-loss durability or mutual exclusion
+across hosts. No checklist item was closed by this decision.

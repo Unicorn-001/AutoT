@@ -2,13 +2,15 @@
 
 **AutoT Master Development Plan V1.0** · **Approved 20 December 2026** · Owner Sreedev Puthanveettil
 
-**Implementation checkpoint** · `feature/server-readiness-v1` · uncommitted changes on `7aaef8f` · 2,493 passing offline tests
+**Implementation checkpoint** · `feature/server-readiness-v1` · uncommitted changes on `6ada469` · 2,616 passing offline tests
 
 **M7.2B** — Accepted, committed and pushed.
 
 **M7.2C — Host Activation and Migration Protection** · Owner accepted the development scope after [independent review and corrections](SERVER_READINESS_V1.md#m72c-adversarial-review).
 
-**Next approved development task** · M7.2D — Coordinated Maintenance · Not started.
+**M7.2D — Coordinated Maintenance** · [Owner accepted the offline development scope](SERVER_READINESS_V1.md#m72d-requirements-traceability-and-owner-acceptance). A7 remains BLOCKED.
+
+**Next approved development task** · M7.2E — Linux supervision, private access and monitoring · Not started.
 
 The owner approved this backlog as part of the plan. Deferred items remain subject to change control.
 
@@ -27,8 +29,8 @@ P3: future product scope, no implementation in V1.
 |---|---|---|---|---|
 | SR-2B | P0 | Strict profile/preflight, startup and broker isolation independent review | M7.2B | Accepted, committed and pushed at `00fb7ee` · 2,442 passing tests |
 | SR-2C | P0 | Host activation, inactive restore, trusted launch and source fencing / supervised cutover | M7.2C | Owner accepted the development scope after five review findings were corrected. 2,493 passing offline tests. A7 remains BLOCKED. |
-| SR-2D | P0 | Reusable Linux maintenance, safe shutdown/restart, active work coordination | M7.2D | Coordinated Maintenance · Next approved development task · Not started |
-| SR-2E | P0/P1 | Harden supervision, private access, lifecycle, cgroup workers, health/progress, logs and disk | M7.2E | Queued |
+| SR-2D | P0 | Reusable Linux maintenance, safe shutdown/restart, active work coordination | M7.2D | Owner accepted the offline scope · 848 focused and 2,616 full tests passed · A7 remains BLOCKED |
+| SR-2E | P0/P1 | Harden supervision, private access, lifecycle, cgroup workers, health/progress, logs and disk | M7.2E | Next approved development task · Not started |
 | SR-2F | P0 | Verified off-host backup/restore, key and retention policy, legacy supplemental compatibility | M7.2F | Queued |
 | SR-ID | P0 | Confirm authoritative forward runtime and distinguish test, historical, research cohorts | M7.2C/F/4 | Metadata and owner verification before migration |
 | SR-3 | P1 | Clean Ubuntu/Python candidate dependencies, reproducible lock, full regression, actual browser/systemd | M7.3 | Pending Linux rehearsal |
